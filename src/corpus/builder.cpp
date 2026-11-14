@@ -1163,6 +1163,18 @@ void CorpusBuilder::read_jsonl(const std::string& path, CorpusPos* overlay_expec
         std::string sname = json_get_string(ln, "struct");
         if (sname.empty()) return;
         std::vector<std::pair<CorpusPos, CorpusPos>> spans = json_get_spans_array(ln, "spans");
+        // `"spans": []` on a token group: a group without members (`<s corresp="x"/>`), kept with its
+        // attributes; "at" (default: the end of the corpus so far) is the position it sits before
+        if (spans.empty() && builder_.is_token_group_struct(sname)) {
+            const size_t sp_pos = json_find_member(ln, "spans");
+            if (sp_pos != std::string::npos && sp_pos < ln.size() && ln[sp_pos] == '[') {
+                std::vector<std::pair<std::string, std::string>> attrs;
+                json_get_attrs_object(ln, "attrs", attrs);
+                const CorpusPos at_given = get_num_from_line(ln, "at");
+                builder_.apply_empty_token_group(sname, at_given >= 0 ? at_given : builder_.corpus_size(), attrs);
+                return;
+            }
+        }
         if (!spans.empty()) {
             if (!builder_.is_token_group_struct(sname)) {
                 static bool warned_spans = false;

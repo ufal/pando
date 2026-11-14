@@ -1056,6 +1056,8 @@ static MatchSet merge_parallel_pairs(const MatchSet& ms, const NameIndexMap& sou
         // region anchors (`a:<s …> with b:<s …>`): the target's, beside the source's (a name in both
         // keeps the source's)
         for (const auto& [name, rr] : t.named_regions) m.named_regions.emplace(name, rr);
+        // a token-group target (`b:<sg>`): its properties and id, for `tabulate b.tuid, b.id`
+        if (!s.token_group_match && t.token_group_match) m.token_group_props = t.token_group_props;
         out.matches.push_back(std::move(m));
     }
     out.pair_source_width = offset;
@@ -1575,6 +1577,7 @@ static void emit_describe_json(std::ostream& out, const Corpus& corpus, const Ma
                 bool first_prop = true;
                 for (size_t j = 0; j < m.token_group_props.size(); ++j) {
                     const auto& [pk, pv] = m.token_group_props[j];
+                    if (!pk.empty() && pk[0] == '@') continue;   // the group's id and layer, not properties
                     if (!describe_emit_attr(pk, pv)) continue;
                     if (!first_prop) out << ", ";
                     first_prop = false;
@@ -2048,7 +2051,7 @@ static QueryOptions query_options_of(const ProgramOptions& opts) {
     QueryOptions qopts;
     qopts.limit = opts.limit; qopts.offset = opts.offset; qopts.max_total = opts.max_total;
     qopts.context = opts.context; qopts.total = opts.total; qopts.attrs = opts.attrs;
-    qopts.sentence = opts.sentence; qopts.fragment = opts.fragment; qopts.region_xml = opts.region_xml;
+    qopts.sentence = opts.sentence; qopts.fragment = opts.fragment; qopts.region_xml = opts.region_xml; qopts.region_xml_tag = opts.region_xml_tag;
     qopts.default_attr = opts.default_attr; qopts.kwic_view = opts.kwic_view;
     return qopts;
 }
@@ -2177,7 +2180,7 @@ static std::string run_program_piece(Corpus& corpus, ProgramSession& ps, const s
                          opts.coll_max_items, opts.coll_stoplist, opts.max_count_hits})
             o += std::to_string(v) + ",";
         o += std::to_string(opts.context) + "," + std::to_string(opts.coll_left) + "," + std::to_string(opts.coll_right)
-             + (opts.total ? ",t" : ",-") + (opts.sentence ? ",s" : ",-") + (opts.fragment ? ",f" : ",-") + (opts.region_xml ? ",x" : ",-");
+             + (opts.total ? ",t" : ",-") + (opts.sentence ? ",s" : ",-") + (opts.fragment ? ",f" : ",-") + (opts.region_xml ? ",x" + opts.region_xml_tag : ",-");
         for (const auto& m : opts.coll_measures) o += "," + m;
         o += std::string(",b=") + dcoll_baseline_name(opts.dcoll_baseline);
         if (opts.coll_count_hits) o += ",per-hit";

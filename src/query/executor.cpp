@@ -1388,6 +1388,20 @@ static std::optional<std::string_view> alignment_attr_value_at(
 static std::optional<std::string_view> resolve_alignment_operand_value(
         const Corpus& corpus, const Match& m, const NameIndexMap& name_map,
         const std::string& name, const std::string& attr) {
+    // a token group (`b:<sg>`): its own properties, with or without the layer's prefix (`b.tuid`, `b.sg_tuid`),
+    // whatever its members carry, and for a group without members
+    if (m.token_group_match) {
+        std::string_view layer;
+        for (const auto& kv : m.token_group_props)
+            if (kv.first == "@struct") layer = kv.second;
+        for (const auto& kv : m.token_group_props) {
+            if (kv.first.empty() || kv.first[0] == '@') continue;
+            if (attr == kv.first
+                || (attr.size() == layer.size() + 1 + kv.first.size() && attr.compare(0, layer.size(), layer) == 0
+                    && attr[layer.size()] == '_' && attr.compare(layer.size() + 1, std::string::npos, kv.first) == 0))
+                return std::string_view(kv.second);
+        }
+    }
     if (CorpusPos p = resolve_name(m, name_map, name); p != NO_HEAD)
         return alignment_attr_value_at(corpus, attr, p);
 
@@ -4728,9 +4742,17 @@ MatchSet QueryExecutor::execute_impl(const TokenQuery& query,
             Match m;
             m.token_group_match = true;
             m.token_group_props = rec.props;
+            // the group's own id and layer, for the hit's output ('@' keys are not properties)
+            m.token_group_props.emplace_back("@id", rec.gid);
+            m.token_group_props.emplace_back("@struct", anchor.anchor_region);
             for (const auto& s : rec.spans) {
                 m.positions.push_back(s.first);
                 m.span_ends.push_back(s.second);
+            }
+            if (rec.spans.empty()) {
+                // a group without members: a zero-width match at its place (start > end, as zero-width regions)
+                m.positions.push_back(rec.first);
+                m.span_ends.push_back(rec.first - 1);
             }
             out.matches.push_back(std::move(m));
             ++out.total_count;
@@ -9371,9 +9393,22 @@ MatchSet QueryExecutor::execute_parallel(const TokenQuery& source_query,
             "or use a:[...] =:L b:[...] for an alignment layer L");
 
     // an attribute the corpus does not have is an error, not 0 hits (a corpus aligned by sentence has s_tuid, no tuid)
+    // (a token group's own properties count: `b:<sg> … :: a.s_tuid = b.tuid` or `b.sg_tuid`)
+    auto is_group_prop = [&](const std::string& attr) {
+        for (const TokenQuery* tq : {&source_query, &target_query})
+            for (const auto& tok : tq->tokens) {
+                if (!tok.is_anchor() || !corpus_.is_token_group(tok.anchor_region)) continue;
+                const std::string prefix = tok.anchor_region + "_";
+                const auto& recs = corpus_.group_index(tok.anchor_region).records();
+                for (size_t i = 0; i < recs.size() && i < 64; ++i)
+                    for (const auto& kv : recs[i].props)
+                        if (attr == kv.first || attr == prefix + kv.first) return true;
+            }
+        return false;
+    };
     for (const auto& af : merged_alignment)
         for (const std::string* a : {&af.attr1, &af.attr2})
-            if (!alignment_attr_is_supported(corpus_, normalize_attr(*a)))
+            if (!alignment_attr_is_supported(corpus_, normalize_attr(*a)) && !is_group_prop(normalize_attr(*a)))
                 throw std::runtime_error(unknown_alignment_attr_message(corpus_, normalize_attr(*a)));
 
     MatchSet source_set = execute(src_exec, 0, true, 0, 0, 0, 1, nullptr, true);
@@ -9613,7 +9648,8 @@ MatchSet QueryExecutor::execute_parallel(const TokenQuery& source_query,
         const auto& af = filters[0];
         const std::string an1 = normalize_attr(af.attr1);
         const std::string an2 = normalize_attr(af.attr2);
-        if (alignment_attr_is_supported(corpus_, an1) && alignment_attr_is_supported(corpus_, an2)) {
+        if ((alignment_attr_is_supported(corpus_, an1) || is_group_prop(an1))
+            && (alignment_attr_is_supported(corpus_, an2) || is_group_prop(an2))) {
             // same semantics as alignment_values_match: whole values when both sides are
             // scalar, else any shared pipe component; missing values never align
             const bool scalar = !corpus_.is_multivalue(an1) && !corpus_.is_multivalue(an2);

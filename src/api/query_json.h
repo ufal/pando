@@ -39,6 +39,9 @@ struct QueryOptions {
     /// element, `<s id=… tuid=…><tok …>form</tok> …</s>` (its start tag has all the region's attributes), as
     /// the corpus' TEITOK-style fragments have it; `"xml_truncated": true` when it was cut at `kRegionXmlMaxTokens`.
     bool region_xml = false;
+    /// the element name of region_xml's elements (empty: the structure's own name): a token-group layer `sg` of
+    /// sentences is delivered as `<s …>`
+    std::string region_xml_tag;
     std::vector<std::string> attrs;  // empty = all token attributes in JSON; else only these
     /// When true: only `/pattern/` is regex; quoted strings are literal (matches `--strict-quoted-strings` on CLI).
     bool strict_quoted_strings = false;
@@ -267,6 +270,7 @@ struct ProgramOptions {
     bool total     = false;
     /// The hit pages the program returns (a query, `sort`, `cat`): as QueryOptions::sentence / ::fragment.
     bool sentence  = false;
+    std::string region_xml_tag;   // as QueryOptions::region_xml_tag
     bool region_xml = false;   // as QueryOptions::region_xml
     bool fragment  = false;
     bool strict_quoted_strings = false;

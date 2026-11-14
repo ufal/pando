@@ -183,14 +183,15 @@ static constexpr size_t kRegionXmlMaxTokens = 5000;
 static std::string build_region_xml(const Corpus& corpus, const std::string& struct_name,
                                     const std::vector<std::pair<std::string, std::string>>& region_attrs,
                                     CorpusPos lo, CorpusPos hi, const std::vector<std::string>& attr_names,
-                                    bool& truncated) {
+                                    bool& truncated, const std::string& tag_override = "") {
     std::vector<std::pair<std::string, const PositionalAttr*>> attrs;
     for (const auto& a : attr_names) {
         if (a == "form" || a == "id" || !corpus.has_attr(a) || Corpus::is_internal_attr_name(a) || !xml_name_ok(a))
             continue;
         attrs.emplace_back(a, &corpus.attr(a));
     }
-    const std::string tag = xml_name_ok(struct_name) ? struct_name : "region";
+    const std::string& chosen_tag = tag_override.empty() ? struct_name : tag_override;
+    const std::string tag = xml_name_ok(chosen_tag) ? chosen_tag : "region";
     std::string out = "<" + tag;
     for (const auto& [name, value] : region_attrs)
         if (xml_name_ok(name)) out += ' ' + name + "=\"" + xml_esc(value) + "\"";
@@ -202,6 +203,76 @@ static std::string build_region_xml(const Corpus& corpus, const std::string& str
         append_tok_xml(out, corpus, p, attrs);
     }
     return out + "</" + tag + ">";
+}
+
+/// The members of a token group as runs of adjacent positions (the spans of `m`, merged where they touch).
+static std::vector<std::pair<CorpusPos, CorpusPos>> group_runs(const Match& m) {
+    std::vector<std::pair<CorpusPos, CorpusPos>> runs;
+    for (size_t t = 0; t < m.positions.size(); ++t) {
+        const CorpusPos a = m.positions[t];
+        const CorpusPos b = m.span_ends.empty() ? a : m.span_ends[t];
+        if (b < a) continue;   // no members (a group without tokens)
+        runs.emplace_back(a, b);
+    }
+    std::sort(runs.begin(), runs.end());
+    std::vector<std::pair<CorpusPos, CorpusPos>> merged;
+    for (const auto& r : runs) {
+        if (!merged.empty() && r.first <= merged.back().second + 1)
+            merged.back().second = std::max(merged.back().second, r.second);
+        else
+            merged.push_back(r);
+    }
+    return merged;
+}
+
+/// A token group as its own element, `<s tuid=… id=…>` with its members as `<tok>`s in text order and a
+/// `<gap reason="discontinuous"/>` where tokens between two runs are left out; a group without members is
+/// `<s tuid=… id=…/>`. `tag_override` empty: the layer's own name.
+static std::string build_group_xml(const Corpus& corpus, const std::string& layer, const std::string& tag_override,
+                                   const std::vector<std::pair<std::string, std::string>>& group_attrs,
+                                   const std::vector<std::pair<CorpusPos, CorpusPos>>& runs,
+                                   const std::vector<std::string>& attr_names, bool& truncated) {
+    std::vector<std::pair<std::string, const PositionalAttr*>> attrs;
+    for (const auto& a : attr_names) {
+        // (the layer's own columns, `sg_gid`, `sg_tuid`, are its membership: they are on the element)
+        if (a.compare(0, layer.size() + 1, layer + "_") == 0) continue;
+        if (a == "form" || a == "id" || !corpus.has_attr(a) || Corpus::is_internal_attr_name(a) || !xml_name_ok(a))
+            continue;
+        attrs.emplace_back(a, &corpus.attr(a));
+    }
+    const std::string& chosen = tag_override.empty() ? layer : tag_override;
+    const std::string tag = xml_name_ok(chosen) ? chosen : "region";
+    std::string out = "<" + tag;
+    for (const auto& [name, value] : group_attrs)
+        if (xml_name_ok(name)) out += ' ' + name + "=\"" + xml_esc(value) + "\"";
+    truncated = false;
+    if (runs.empty()) return out + "/>";
+    out += '>';
+    size_t n = 0;
+    for (size_t r = 0; r < runs.size() && !truncated; ++r) {
+        if (r > 0) out += " <gap reason=\"discontinuous\"/>";
+        for (CorpusPos p = runs[r].first; p <= runs[r].second; ++p) {
+            if (++n > kRegionXmlMaxTokens) { truncated = true; break; }
+            if (n > 1 || r > 0) out += ' ';
+            append_tok_xml(out, corpus, p, attrs);
+        }
+    }
+    return out + "</" + tag + ">";
+}
+
+/// The text of a token group: its members' forms, `…` where tokens between two runs are left out.
+static std::string group_text(const Corpus& corpus, const std::vector<std::pair<CorpusPos, CorpusPos>>& runs) {
+    if (!corpus.has_attr("form")) return "";
+    const auto& form = corpus.attr("form");
+    std::string out;
+    for (size_t r = 0; r < runs.size(); ++r) {
+        if (r > 0) out += " \xE2\x80\xA6";
+        for (CorpusPos p = runs[r].first; p <= runs[r].second; ++p) {
+            if (!out.empty()) out += ' ';
+            out += std::string(form.value_at(p));
+        }
+    }
+    return out;
 }
 
 size_t region_attr_vocab(const Corpus& corpus,
@@ -354,10 +425,45 @@ static void emit_hit_json(std::ostringstream& out, const Corpus& corpus, const M
     out << "      {";
     out << "\"doc_id\": " << (doc_id.empty() ? "null" : jstr(doc_id));
     out << ", \"match_start\": " << match_start << ", \"match_end\": " << match_end;
+    // a token group (`g:<sg …>`): the members, not the hull from the first to the last of them
+    std::vector<std::pair<CorpusPos, CorpusPos>> group_run_list;
+    if (m.token_group_match) {
+        group_run_list = group_runs(m);
+        ctx.match = group_text(corpus, group_run_list);
+    }
     out << ", \"context\": {\"left\": " << jstr(ctx.left)
         << ", \"match\": " << jstr(ctx.match) << ", \"right\": " << jstr(ctx.right) << "}";
     if (opts.kwic_view.on) write_kwic_view(out, corpus, opts.kwic_view, match_start, match_end + 1);
     write_aligned_json(out, corpus, m, opts.aligned, opts.aligned_where, opts.aligned_max);
+    if (m.token_group_match) {
+        std::string layer, gid;
+        std::vector<std::pair<std::string, std::string>> gattrs;
+        for (const auto& [k, v] : m.token_group_props) {
+            if (k == "@struct") layer = v;
+            else if (k == "@id") gid = v;
+            else if (!k.empty() && k[0] != '@' && !v.empty() && v != "_") gattrs.emplace_back(k, v);
+        }
+        if (!gid.empty()) gattrs.insert(gattrs.begin(), {"id", gid});
+        out << ", \"token_group\": {\"struct\": " << jstr(layer) << ", \"id\": " << jstr(gid) << ", \"attrs\": {";
+        for (size_t i = 0; i < gattrs.size(); ++i)
+            out << (i ? ", " : "") << jstr(gattrs[i].first) << ": " << jstr(gattrs[i].second);
+        out << "}, \"runs\": [";
+        for (size_t i = 0; i < group_run_list.size(); ++i)
+            out << (i ? ", " : "") << "[" << group_run_list[i].first << ", " << group_run_list[i].second << "]";
+        out << "], \"empty\": " << (group_run_list.empty() ? "true" : "false")
+            << ", \"discontinuous\": " << (group_run_list.size() > 1 ? "true" : "false") << ", \"tok_ids\": [";
+        bool first_id = true;
+        for (const auto& [a, b] : group_run_list)
+            for (CorpusPos p = a; p <= b; ++p) { out << (first_id ? "" : ", ") << jstr(fragment_tok_id(corpus, p)); first_id = false; }
+        out << "]";
+        if (opts.region_xml) {
+            bool cut = false;
+            out << ", \"xml\": " << jstr(build_group_xml(corpus, layer, opts.region_xml_tag, gattrs, group_run_list,
+                                                       opts.attrs.empty() ? corpus.attr_names() : opts.attrs, cut));
+            if (cut) out << ", \"xml_truncated\": true";
+        }
+        out << "}";
+    }
     // named regions (`np:<node …>`): span and id, so a UI can show the whole region
     struct NamedSpan {
         std::string name, struct_name, id; size_t idx; CorpusPos start, end;
@@ -408,7 +514,8 @@ static void emit_hit_json(std::ostringstream& out, const Corpus& corpus, const M
                 bool cut = false;
                 out << ", \"xml\": "
                     << jstr(build_region_xml(corpus, ns.struct_name, ns.attrs, ns.start, ns.end,
-                                             opts.attrs.empty() ? corpus.attr_names() : opts.attrs, cut));
+                                             opts.attrs.empty() ? corpus.attr_names() : opts.attrs, cut,
+                                             opts.region_xml_tag));
                 if (cut) out << ", \"xml_truncated\": true";
             }
             out << "}";

@@ -111,6 +111,11 @@ public:
     void apply_token_group_annotation(const std::string& struct_name, CorpusPos start,
                                       CorpusPos end,
                                       const std::vector<std::pair<std::string, std::string>>& attrs);
+    /// A token group without members (`<s corresp="x"/>`: a sentence with no text in this language, its
+    /// alignment kept): a group-table row and a record with no spans. `at` is the position it sits before
+    /// (its text and document come from the token there; clamped to the corpus).
+    void apply_empty_token_group(const std::string& struct_name, CorpusPos at,
+                                 const std::vector<std::pair<std::string, std::string>>& attrs);
 
     CorpusPos corpus_size() const { return corpus_size_; }
 

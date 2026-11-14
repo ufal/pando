@@ -690,6 +690,44 @@ void StreamingBuilder::write_token_group_indexes() {
     }
 }
 
+void StreamingBuilder::apply_empty_token_group(
+        const std::string& struct_name, CorpusPos at,
+        const std::vector<std::pair<std::string, std::string>>& attrs) {
+    if (token_group_membership_attr_.find(struct_name) == token_group_membership_attr_.end()) return;
+    if (corpus_size_ == 0) return;
+    std::string gid;
+    for (const auto& kv : attrs)
+        if (kv.first == "id" || kv.first == "group_id") { gid = kv.second; break; }
+    if (gid.empty()) {
+        static bool warned_no_gid = false;
+        if (!warned_no_gid) {
+            std::cerr << "Warning: empty token-group '" << struct_name
+                      << "' annotation has no 'id'/'group_id' attribute; annotation dropped. "
+                         "Further occurrences will be silenced.\n";
+            warned_no_gid = true;
+        }
+        return;
+    }
+    if (at < 0 || at >= corpus_size_) at = corpus_size_ - 1;
+    append_group_table_row(struct_name, gid, attrs);
+    auto& idx_map = token_group_record_idx_[struct_name];
+    auto& records = token_group_records_[struct_name];
+    if (idx_map.count(gid)) return;   // a group of this id exists (with members): it stays
+    idx_map.emplace(gid, records.size());
+    records.emplace_back();
+    GroupRecord& rec = records.back();
+    rec.gid = gid;
+    rec.first_pos = rec.last_pos = at;
+    auto it_prop = token_group_prop_attrs_.find(struct_name);
+    if (it_prop != token_group_prop_attrs_.end()) {
+        for (const std::string& pk : it_prop->second) {
+            if (pk.empty() || pk == "id" || pk == "group_id") continue;
+            for (const auto& kv : attrs)
+                if (kv.first == pk) { rec.props.emplace_back(pk, kv.second); break; }
+        }
+    }
+}
+
 void StreamingBuilder::apply_token_group_annotation(
         const std::string& struct_name,
         CorpusPos start,

@@ -122,6 +122,18 @@ The **guideline** is: **every id that participates in a link appears on every se
 
 ---
 
+### 3.4 Sentences without tokens, or with scattered ones
+
+A sentence that has no text in one language (TEI `<s corresp="x"/>`) or whose tokens are not one run (`<s sameAs="#w-9 #w-11"/>`)
+does not fit an `s` region. Declare a **token-group layer** for the sentences (header `token_groups`, e.g. `sg`, with
+`tuid` among its `token_group_prop_attrs`); an event `{"type": "region", "struct": "sg", "spans": [[8, 8], [10, 10]],
+"attrs": {"id": "n2", "tuid": "u2"}}` is a group over two runs, `"spans": []` (with `"at"`: the token it sits before)
+one without members. `<sg tuid="u2">` returns the group, `a:<s> with b:<sg> :: a.s_tuid = b.tuid` pairs it with the
+aligned sentences, an empty one included. The hit says what it is: its text is the members' (`oude … kat`), its XML has a
+`<gap reason="discontinuous"/>` where tokens are left out and is `<s tuid="u1" id="n1"/>` when empty (see
+[Regions as elements](CLI-Reference.md#regions-as-elements-region_xml-true)). The layer is declared by the producer,
+never inferred; contiguous sentences stay ordinary `s` regions.
+
 ## 4. `query1 with query2` (sentence-aligned shortcut)
 
 For **sentence-aligned** search without naming tokens, you can write:

@@ -104,6 +104,7 @@ std::string read_tabulate_field(const Corpus& corpus, const Match& m,
             return std::nullopt;
         };
         if (auto v = tg_val(m, attr_spec)) return render_date_part(*v);
+        if (attr_spec == "id") if (auto v = tg_val(m, "@id")) return render_date_part(*v);
         if (attr_spec == "type" && !tg_val(m, "type") && tg_val(m, "code"))
             return render_date_part(*tg_val(m, "code"));
     }

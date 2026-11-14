@@ -350,6 +350,17 @@ carrying all the region's attributes and its tokens as `<tok>` children (`attrs`
       "xml": "<s tuid=\"u0\" id=\"s-1\"><tok id=\"w-1\" lemma=\"the\">the</tok> …</s>"}
 ```
 
+`"region_xml_tag": "s"` names the elements (default: the structure's own name), so a token-group layer `sg` of
+sentences is delivered as `<s …>`.
+
+**Token groups** (`g:<sg …>`, also a `with` target `b:<sg>`) are reported per hit as `token_group`:
+`{struct, id, attrs, runs, empty, discontinuous, tok_ids, xml}`. `runs` are the member positions as runs of adjacent
+tokens (`[[8, 8], [10, 10]]`), `context.match` the members' text with `…` where tokens between two runs are left out,
+and `xml` the group as an element, its members in text order and a `<gap reason="discontinuous"/>` where tokens are
+left out. A group without members (`"spans": []` in the JSONL, `"at": N` the position it sits before) is
+`<s tuid="u1" id="n1"/>` with `"empty": true`, and takes part in `with` through its properties
+(`:: a.s_tuid = b.tuid` or `b.sg_tuid`).
+
 A region of more than 5000 tokens is cut (`"xml_truncated": true`). `tabulate` over aligned pairs reads
 the fields of both sides (`tabulate a.id, a.s_tuid, b.id, b.text_id`); a region attribute may be written with
 or without its structure's prefix (`a.s_tuid` / `a.tuid`, `a.s_id` / `a.id`).
