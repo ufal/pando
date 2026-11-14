@@ -727,6 +727,7 @@ ServerResponse ServerApi::run(const std::string& body_in) {
     opts.fragment   = json_extract_bool(body, "fragment", false);
     opts.region_xml = json_extract_bool(body, "region_xml", false);
     opts.region_xml_tag = json_extract_str(body, "region_xml_tag");
+    opts.group_by_source = json_extract_str(body, "group") == "source";
     opts.group_limit = json_extract_num(body, "group_limit", 1000);
     opts.child_limit = json_extract_num(body, "child_limit", 20);
     opts.subcorpus_request = sub_req;
@@ -849,6 +850,7 @@ ServerResponse ServerApi::query(const std::string& body_in) {
     opts.fragment  = json_extract_bool(body, "fragment", false);
     opts.region_xml = json_extract_bool(body, "region_xml", false);
     opts.region_xml_tag = json_extract_str(body, "region_xml_tag");
+    opts.group_by_source = json_extract_str(body, "group") == "source";
     opts.aligned   = json_extract_str(body, "aligned");
     opts.aligned_where = json_extract_str(body, "aligned_where");
     opts.aligned_max = json_extract_num(body, "aligned_max", 0);

@@ -365,6 +365,27 @@ A region of more than 5000 tokens is cut (`"xml_truncated": true`). `tabulate` o
 the fields of both sides (`tabulate a.id, a.s_tuid, b.id, b.text_id`); a region attribute may be written with
 or without its structure's prefix (`a.s_tuid` / `a.tuid`, `a.s_id` / `a.id`).
 
+### A page of aligned lines (`with?`, `"group": "source"`, value lists)
+
+- **Value lists in a region tag:** `<l tuid="a"|"b">` or `<l tuid in ("a", "b")>` (any of them); for an attribute
+  declared multivalue (n:n alignment, `u2|u1` on one region) it is enough that one component matches, as in `::` and
+  `within`. `<s text_iso in ("nld", "ces")>` lists the languages of the partners.
+- **`a with? b`:** an outer join; a source hit with no partner is kept. Without `"group"` it is a pair whose `target` is
+  `null` (`"aligned": false`); `page.unpaired_sources` counts them. `count`, `tabulate` and the other commands read the
+  paired ones only.
+- **`"group": "source"` (`/query`):** one row per source hit, `{row_index, partner_count, source, partners: […]}`; `offset` /
+  `limit` count rows (so a page of 30 is 30 lines, however many partners they have), `page.total` = rows,
+  `total_pairs` = pairs, `total_sources`; the total is exact. With `with?` a source without partners is a row with
+  `partners: []`. The partners of a row are in corpus order, `region_xml` and `region_xml_tag` apply to every hit.
+
+One call for a page, e.g. lines 30–59 of an English text with its Dutch and Czech partners, the lines nothing is
+aligned with included:
+
+```json
+{"query": "a:<s text_id=\"xmlfiles/eng/x.xml\"> with? b:<s text_iso in (\"nld\", \"ces\")> :: a.s_tuid = b.s_tuid",
+ "group": "source", "offset": 30, "limit": 30, "region_xml": true}
+```
+
 ### Counts by several fields (`count by A, B`)
 
 With one field `count by` returns `rows` (the top `group_limit` values, default

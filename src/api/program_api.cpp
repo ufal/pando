@@ -2051,7 +2051,7 @@ static QueryOptions query_options_of(const ProgramOptions& opts) {
     QueryOptions qopts;
     qopts.limit = opts.limit; qopts.offset = opts.offset; qopts.max_total = opts.max_total;
     qopts.context = opts.context; qopts.total = opts.total; qopts.attrs = opts.attrs;
-    qopts.sentence = opts.sentence; qopts.fragment = opts.fragment; qopts.region_xml = opts.region_xml; qopts.region_xml_tag = opts.region_xml_tag;
+    qopts.sentence = opts.sentence; qopts.fragment = opts.fragment; qopts.region_xml = opts.region_xml; qopts.region_xml_tag = opts.region_xml_tag; qopts.group_by_source = opts.group_by_source;
     qopts.default_attr = opts.default_attr; qopts.kwic_view = opts.kwic_view;
     return qopts;
 }
@@ -2180,7 +2180,7 @@ static std::string run_program_piece(Corpus& corpus, ProgramSession& ps, const s
                          opts.coll_max_items, opts.coll_stoplist, opts.max_count_hits})
             o += std::to_string(v) + ",";
         o += std::to_string(opts.context) + "," + std::to_string(opts.coll_left) + "," + std::to_string(opts.coll_right)
-             + (opts.total ? ",t" : ",-") + (opts.sentence ? ",s" : ",-") + (opts.fragment ? ",f" : ",-") + (opts.region_xml ? ",x" + opts.region_xml_tag : ",-");
+             + (opts.total ? ",t" : ",-") + (opts.sentence ? ",s" : ",-") + (opts.fragment ? ",f" : ",-") + (opts.region_xml ? ",x" + opts.region_xml_tag : ",-") + (opts.group_by_source ? ",g" : ",-");
         for (const auto& m : opts.coll_measures) o += "," + m;
         o += std::string(",b=") + dcoll_baseline_name(opts.dcoll_baseline);
         if (opts.coll_count_hits) o += ",per-hit";

@@ -31,8 +31,13 @@ def corpus():
     ev += [tok(w) for w in ("het", "huis", "oude", "nu", "kat")]
     ev.append({"type": "region", "struct": "s", "start_pos": 6, "end_pos": 10, "attrs": {"id": "nS", "tuid": "_"}})
     ev.append({"type": "region", "struct": "text", "start_pos": 6, "end_pos": 10, "attrs": {"lang": "nld", "id": "nld"}})
+    # a second English text with a sentence nothing is aligned with
+    ev += [tok("the"), tok("end")]
+    ev.append({"type": "region", "struct": "s", "start_pos": 11, "end_pos": 12, "attrs": {"id": "e3", "tuid": "u9"}})
+    ev.append({"type": "region", "struct": "text", "start_pos": 11, "end_pos": 12, "attrs": {"lang": "eng", "id": "eng2"}})
+    # (n3 is aligned with two units, u2|u3: the English "old cat" has two partners)
     for gid, tuid, spans, at in (("n0", "u0", [[6, 7]], None), ("n1", "u1", [], 8), ("n2", "u2", [[8, 8], [10, 10]], None),
-                                 ("n3", "u3", [[9, 9]], None)):
+                                 ("n3", "u2|u3", [[9, 9]], None)):
         e = {"type": "region", "struct": "sg", "spans": spans, "attrs": {"id": gid, "tuid": tuid}}
         if at is not None:
             e["at"] = at
@@ -77,7 +82,7 @@ def main():
                 time.sleep(0.2)
         r = post("/query", {"query": "g:<sg>", "region_xml": True, "limit": 10})["result"]
         by = {h["token_group"]["attrs"]["tuid"]: h for h in r["hits"]}
-        check(r["page"]["total"] == 4 and sorted(by) == ["u0", "u1", "u2", "u3"], f"4 groups, the empty one too: {sorted(by)}")
+        check(r["page"]["total"] == 4 and sorted(by) == ["u0", "u1", "u2", "u2|u3"], f"4 groups, the empty one too: {sorted(by)}")
         g = by.get("u2", {})
         check(g.get("context", {}).get("match") == "oude … kat", f"u2 text from the members: {g.get('context')}")
         tg = g.get("token_group", {})
@@ -97,11 +102,33 @@ def main():
             r = post("/query", {"query": f'a:<s text_lang="eng"> with b:<sg> :: a.s_tuid = {attr}', "limit": 10})["result"]
             got = [(p["source"]["context"]["match"], p["target"]["token_group"]["id"], p["target"]["context"]["match"])
                    for p in r.get("pairs", [])]
-            check(got == [("the house", "n0", "het huis"), ("a dog", "n1", ""), ("old cat", "n2", "oude … kat")],
-                  f"with {attr}: {got}")
+            check(got == [("the house", "n0", "het huis"), ("a dog", "n1", ""), ("old cat", "n2", "oude … kat"),
+                          ("old cat", "n3", "nu")], f"with {attr}: {got}")
         t = post("/run", {"cql": 'a:<s text_lang="eng"> with b:<sg> :: a.s_tuid = b.tuid; tabulate a.id, b.id, b.tuid'})
-        check(t.get("result", {}).get("rows") == [["e0", "n0", "u0"], ["e1", "n1", "u1"], ["e2", "n2", "u2"]],
+        check(t.get("result", {}).get("rows") == [["e0", "n0", "u0"], ["e1", "n1", "u1"], ["e2", "n2", "u2"],
+                                                  ["e2", "n3", "u2|u3"]],
               f"tabulate over pairs: {t.get('result', t)}")
+        # tag values: a list, and multivalue components (u2|u3 is found by u3 and by u2)
+        for q, want in (('r:<sg tuid in ("u0","u3")>', ["n0", "n3"]), ('r:<sg tuid="u1"|"u3">', ["n1", "n3"]),
+                        ('r:<sg tuid="u2">', ["n2", "n3"]), ('r:<s tuid in ("u0","u9")>', None)):
+            r = post("/query", {"query": q, "limit": 10})["result"]
+            got = [h["token_group"]["id"] for h in r["hits"]] if want is not None else r["page"]["total"]
+            check(got == (want if want is not None else 2), f"{q}: {got}")
+        # `with?` keeps the English sentence nothing is aligned with; rows per source, paged by source
+        q = 'a:<s text_lang="eng"> with? b:<sg> :: a.s_tuid = b.tuid'
+        r = post("/query", {"query": q, "limit": 10})["result"]
+        check(r["page"]["total"] == 5 and r["page"]["unpaired_sources"] == 1
+              and r["pairs"][-1]["target"] is None and r["pairs"][-1]["aligned"] is False, f"with?: {r['page']}")
+        r = post("/query", {"query": q, "group": "source", "limit": 2, "offset": 2, "region_xml": True,
+                            "region_xml_tag": "s"})["result"]
+        rows = r["rows"]
+        check(r["page"]["total"] == 4 and r["page"]["total_pairs"] == 4 and len(rows) == 2, f"grouped page: {r['page']}")
+        check([x["source"]["context"]["match"] for x in rows] == ["old cat", "the end"]
+              and [x["partner_count"] for x in rows] == [2, 0]
+              and [p["token_group"]["id"] for p in rows[0]["partners"]] == ["n2", "n3"] and rows[1]["partners"] == [],
+              f"rows: {[(x['source']['context']['match'], x['partner_count']) for x in rows]}")
+        r = post("/query", {"query": q.replace("with?", "with"), "group": "source", "limit": 10})["result"]
+        check(r["page"]["total"] == 3 and [x["partner_count"] for x in r["rows"]] == [1, 1, 2], f"grouped inner join: {r['page']}")
     finally:
         srv.terminate()
     print("token-group sentences: " + ("as required" if not failures else f"{failures} problem(s)"))

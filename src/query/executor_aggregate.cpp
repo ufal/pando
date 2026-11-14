@@ -212,7 +212,8 @@ bool QueryExecutor::try_fast_aggregate(
             for (const auto& [key, val] : info.ac->attrs) {
                 auto rk = resolve_region_attr_key(*info.sa, info.ac->region, key);
                 if (!rk) return false;
-                if (info.sa->region_value(*rk, static_cast<size_t>(rgn)) != val) return false;
+                if (!anchor_value_matches(info.sa->region_value(*rk, static_cast<size_t>(rgn)), val,
+                                          corpus_.is_multivalue(info.ac->region + "_" + key))) return false;
             }
             anchor_region_rows[ai] = static_cast<size_t>(rgn);
         }

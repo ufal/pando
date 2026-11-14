@@ -801,6 +801,9 @@ struct MatchSet {
     /// The class join with an exact total: the distinct first tokens over all its pairs (the page may hold fewer
     /// pairs than the total); 0 otherwise.
     size_t pair_sources = 0;
+    /// `with?` (an outer join): the source hits no target is aligned with, in corpus order (not in parallel_matches,
+    /// which count, tabulate, … read as pairs)
+    std::vector<Match> unpaired_sources;
 };
 
 /// P4.1: half-open corpus position range [lo, hi) of one partition.
@@ -1000,6 +1003,9 @@ public:
                               const TokenQuery& target_query,
                               size_t max_matches = 0,
                               bool count_total = false);
+    // execute_parallel's join; `all_sources` (with `with?`) receives every source hit, to find the unpaired ones
+    MatchSet execute_parallel_core(const TokenQuery& source_query, const TokenQuery& target_query,
+                                   size_t max_matches, bool count_total, std::vector<Match>* all_sources);
 
     /// Single-token `label:dep_subtree(src)` executed as its own statement: `src` resolves to
     /// token positions via `source_name_map` / `MatchSet` (session named query or prior `Last`).

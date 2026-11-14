@@ -224,6 +224,36 @@ struct AnchorRegionClause {
     std::string            peer_label;
 };
 
+
+/// A region anchor's attribute value may list alternatives (`<l tuid="a"|"b">`, `<l tuid in ("a", "b")>`): kept in
+/// one string, joined by this separator.
+constexpr char kAnchorValueSep = '\x1f';
+
+/// True iff `actual` equals the wanted value, or one of its alternatives. `mv`: the attribute is multivalue
+/// (`u2|u1` on one region, n:n alignment): then it is enough that one of its components does.
+inline bool anchor_value_matches(std::string_view actual, std::string_view wanted, bool mv = false) {
+    if (mv && actual.find('|') != std::string_view::npos) {
+        if (anchor_value_matches(actual, wanted, false)) return true;
+        size_t from = 0;
+        while (from <= actual.size()) {
+            size_t to = actual.find('|', from);
+            if (to == std::string_view::npos) to = actual.size();
+            if (to > from && anchor_value_matches(actual.substr(from, to - from), wanted, false)) return true;
+            from = to + 1;
+        }
+        return false;
+    }
+    if (wanted.find(kAnchorValueSep) == std::string_view::npos) return actual == wanted;
+    size_t from = 0;
+    while (from <= wanted.size()) {
+        size_t to = wanted.find(kAnchorValueSep, from);
+        if (to == std::string_view::npos) to = wanted.size();
+        if (actual == wanted.substr(from, to - from)) return true;
+        from = to + 1;
+    }
+    return false;
+}
+
 struct QueryToken {
     std::string    name;              // optional label (e.g. "verb:")
     ConditionPtr   conditions;        // may be null (empty token [])
@@ -382,6 +412,8 @@ struct AlignedPart {
 // ── The full token query ────────────────────────────────────────────────
 
 struct TokenQuery {
+    /// `a:[…] with? b:[…]`: an outer join, the source hits no target is aligned with are kept (unpaired_sources)
+    bool                       parallel_outer = false;
     std::vector<QueryToken>    tokens;
     std::vector<QueryRelation> relations;  // relations[i] is between tokens[i] and tokens[i+1]
     std::string                within;     // "s", "p", "text" or empty

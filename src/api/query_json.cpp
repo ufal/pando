@@ -369,12 +369,16 @@ std::pair<MatchSet, double> run_single_query(const Corpus& corpus,
         const size_t page_end = opts.limit == 0 ? 0 : opts.offset + opts.limit;
         MatchSet ms = executor.execute_parallel(prog[0].query, prog[0].target_query, cap > 0 ? cap : page_end,
                                                 cap == 0 && (opts.total || page_end == 0));
+        if (opts.group_by_source && ms.plan_path == "class_join")   // rows need every pair of a source
+            ms = executor.execute_parallel(prog[0].query, prog[0].target_query, 0, true);
         const bool paged = cap == 0 && ms.plan_path == "class_join";
         if (!paged && cap == 0 && page_end > 0 && ms.parallel_matches.size() < ms.total_count)
             ms = executor.execute_parallel(prog[0].query, prog[0].target_query, 0, true);
         if (cap > 0 && ms.parallel_matches.size() >= cap) ms.total_exact = false;
         if (!paged) ms.total_count = ms.parallel_matches.size();
-        if (!paged && cap == 0 && !opts.total && page_end > 0 && ms.parallel_matches.size() >= page_end)
+        // (rows per source and `with?` hold every pair: the total is exact)
+        if (!paged && cap == 0 && !opts.total && page_end > 0 && ms.parallel_matches.size() >= page_end
+            && !opts.group_by_source && !prog[0].query.parallel_outer)
             ms.total_exact = false;
         auto t1 = std::chrono::high_resolution_clock::now();
         return {std::move(ms), std::chrono::duration<double, std::milli>(t1 - t0).count()};
@@ -740,6 +744,95 @@ std::string to_query_result_json(const Corpus& corpus,
     // `a:[…] with b:[…] :: a.x = b.x`: aligned pairs (source, target), paged by pair in
     // corpus order of the source hit (as execute_parallel sorts them). page.total counts
     // pairs; total_sources the distinct source hits among them.
+    if (ms.parallel && (opts.group_by_source || !ms.unpaired_sources.empty())) {
+        // `with?` and/or rows per source: the pairs and the unpaired sources in the order of the source hits
+        struct Entry { const Match* src; const Match* tgt; };   // tgt null: a source without a partner
+        std::vector<Entry> entries;
+        entries.reserve(ms.parallel_matches.size() + ms.unpaired_sources.size());
+        auto src_before = [](const Match& a, const Match& b) {
+            if (a.first_pos() != b.first_pos()) return a.first_pos() < b.first_pos();
+            return a.last_pos() < b.last_pos();
+        };
+        size_t pi = 0, ui = 0;
+        while (pi < ms.parallel_matches.size() || ui < ms.unpaired_sources.size()) {
+            const bool take_unpaired = ui < ms.unpaired_sources.size()
+                && (pi >= ms.parallel_matches.size() || src_before(ms.unpaired_sources[ui], ms.parallel_matches[pi].first));
+            if (take_unpaired) entries.push_back({&ms.unpaired_sources[ui++], nullptr});
+            else { entries.push_back({&ms.parallel_matches[pi].first, &ms.parallel_matches[pi].second}); ++pi; }
+        }
+        auto same_src = [](const Match& a, const Match& b) {
+            return a.positions == b.positions && a.span_ends == b.span_ends;
+        };
+        // rows: consecutive entries of one source
+        std::vector<std::pair<size_t, size_t>> rows;   // [first entry, last entry + 1)
+        for (size_t i = 0; i < entries.size(); ++i)
+            if (i == 0 || !same_src(*entries[i].src, *entries[i - 1].src)) rows.emplace_back(i, i + 1);
+            else rows.back().second = i + 1;
+        const size_t unit_total = opts.group_by_source ? rows.size() : entries.size();
+        const size_t pstart = std::min(opts.offset, unit_total);
+        const size_t pend = opts.limit == 0 ? unit_total : std::min(pstart + opts.limit, unit_total);
+        out << "{\n  \"ok\": true,\n  \"backend\": \"pando\",\n  \"operation\": \"query\",\n";
+        out << "  \"last_command\": \"query\",\n  \"result\": {\n    \"parallel\": true,\n";
+        out << "    \"query\": {\"language\": " << jstr(query_language_name(opts.dialect)) << ", \"text\": " << jstr(query_text) << "},\n";
+        out << "    \"page\": {\"start\": " << pstart << ", \"size\": " << opts.limit
+            << ", \"returned\": " << (pend - pstart) << ", \"total\": " << unit_total
+            << ", \"total_pairs\": " << ms.parallel_matches.size() << ", \"total_sources\": " << rows.size()
+            << ", \"unpaired_sources\": " << ms.unpaired_sources.size()
+            << ", \"group\": " << (opts.group_by_source ? "\"source\"" : "null")
+            << ", \"total_exact\": " << (ms.total_exact ? "true" : "false") << "},\n";
+        out << "    \"hits\": [],\n";
+        if (opts.group_by_source) {
+            out << "    \"rows\": [\n";
+            for (size_t r = pstart; r < pend; ++r) {
+                if (r > pstart) out << ",\n";
+                const Match& src = *entries[rows[r].first].src;
+                auto doc_s = lookup_doc_id(corpus, src.first_pos());
+                size_t partners = 0;
+                for (size_t e = rows[r].first; e < rows[r].second; ++e) partners += entries[e].tgt ? 1 : 0;
+                out << "      {\"row_index\": " << r << ", \"partner_count\": " << partners
+                    << ", \"source_text_id\": " << (doc_s.empty() ? "null" : jstr(doc_s)) << ",\n       \"source\":\n";
+                emit_hit_json(out, corpus, src, opts, group_name, 0);
+                out << ",\n       \"partners\": [\n";
+                bool first_p = true;
+                for (size_t e = rows[r].first; e < rows[r].second; ++e) {
+                    if (!entries[e].tgt) continue;
+                    if (!first_p) out << ",\n";
+                    first_p = false;
+                    emit_hit_json(out, corpus, *entries[e].tgt, opts, group_name, source_tokens);
+                }
+                out << "\n       ]}";
+            }
+            out << "\n    ]";
+        } else {
+            out << "    \"pairs\": [\n";
+            for (size_t i = pstart; i < pend; ++i) {
+                const Entry& en = entries[i];
+                if (i > pstart) out << ",\n";
+                auto doc_s = lookup_doc_id(corpus, en.src->first_pos());
+                out << "      {\"aligned\": " << (en.tgt ? "true" : "false")
+                    << ", \"alignment\": {\"kind\": \"with?\", \"pair_index\": " << i << "},\n       \"source\":\n";
+                emit_hit_json(out, corpus, *en.src, opts, group_name, 0);
+                out << ",\n       \"target\":";
+                if (en.tgt) { out << "\n"; emit_hit_json(out, corpus, *en.tgt, opts, group_name, source_tokens); }
+                else out << " null";
+                auto doc_t = en.tgt ? lookup_doc_id(corpus, en.tgt->first_pos()) : std::string();
+                out << ",\n       \"source_text_id\": " << (doc_s.empty() ? "null" : jstr(doc_s))
+                    << ", \"target_text_id\": " << (doc_t.empty() ? "null" : jstr(doc_t)) << "}";
+            }
+            out << "\n    ]";
+        }
+        if (group_names.size() > 1) {
+            out << ",\n    \"legend\": [";
+            for (size_t t = 0; t < group_names.size(); ++t)
+                out << (t ? ", " : "") << "{\"id\": " << jstr(group_names[t]) << ", \"name\": " << jstr(group_names[t])
+                    << ", \"side\": " << (t < source_tokens ? "\"source\"" : "\"target\"") << "}";
+            out << "]";
+        }
+        emit_debug_and_extra();
+        if (opts.subcorpus) return with_subcorpus_member(out.str(), *opts.subcorpus);
+        return out.str();
+    }
+
     if (ms.parallel) {
         const auto& pm = ms.parallel_matches;
         const size_t pstart = std::min(opts.offset, pm.size());

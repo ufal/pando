@@ -252,6 +252,7 @@ Statement Parser::parse_statement() {
         // Check for parallel query: query1 with query2
         if (lexer_.peek().type == TokType::IDENT && lexer_.peek().text == "with") {
             lexer_.consume();
+            if (lexer_.peek().type == TokType::QUESTION) { lexer_.consume(); stmt.query.parallel_outer = true; }
             stmt.is_parallel = true;
             stmt.target_query = parse_token_query();
             if (lexer_.peek().type == TokType::DCOLON) {
@@ -270,6 +271,7 @@ Statement Parser::parse_statement() {
     // Check for parallel query: query1 with query2 [:: filters]
     if (lexer_.peek().type == TokType::IDENT && lexer_.peek().text == "with") {
         lexer_.consume();
+        if (lexer_.peek().type == TokType::QUESTION) { lexer_.consume(); stmt.query.parallel_outer = true; }
         stmt.is_parallel = true;
         stmt.target_query = parse_token_query();
         // Global filters (:: a.attr = b.attr) after `with` apply to source query
@@ -1082,6 +1084,32 @@ QueryToken Parser::parse_token_expr() {
             if (key.empty())
                 throw std::runtime_error("Malformed region anchor after '" + qt.anchor_region + "'");
             while (i < content.size() && std::isspace(static_cast<unsigned char>(content[i]))) ++i;
+            // `key in ("a", "b")`: alternatives
+            if (i + 1 < content.size() && content[i] == 'i' && content[i + 1] == 'n'
+                && (i + 2 >= content.size() || content[i + 2] == '(' || std::isspace(static_cast<unsigned char>(content[i + 2])))) {
+                i += 2;
+                while (i < content.size() && std::isspace(static_cast<unsigned char>(content[i]))) ++i;
+                if (i >= content.size() || content[i] != '(')
+                    throw std::runtime_error("Expected '(' after 'in' in region anchor attribute " + key);
+                ++i;
+                std::string alts;
+                while (true) {
+                    while (i < content.size() && (std::isspace(static_cast<unsigned char>(content[i])) || content[i] == ',')) ++i;
+                    if (i >= content.size())
+                        throw std::runtime_error("Expected ')' closing the list of region anchor attribute " + key);
+                    if (content[i] == ')') { ++i; break; }
+                    if (content[i] != '"')
+                        throw std::runtime_error("Expected a \"quoted\" value in the list of region anchor attribute " + key);
+                    ++i;
+                    std::string one;
+                    while (i < content.size() && content[i] != '"') one += content[i++];
+                    if (i < content.size()) ++i;
+                    if (!alts.empty()) alts += kAnchorValueSep;
+                    alts += one;
+                }
+                qt.anchor_attrs.emplace_back(std::move(key), std::move(alts));
+                continue;
+            }
             if (i >= content.size() || content[i] != '=')
                 throw std::runtime_error("Expected '=' in region anchor attribute or rchild/contains(...)");
             ++i;
@@ -1091,6 +1119,19 @@ QueryToken Parser::parse_token_expr() {
                 ++i;
                 while (i < content.size() && content[i] != '"') value += content[i++];
                 if (i < content.size()) ++i;
+                // `"a"|"b"`: alternatives
+                while (true) {
+                    size_t k = i;
+                    while (k < content.size() && std::isspace(static_cast<unsigned char>(content[k]))) ++k;
+                    if (k + 1 >= content.size() || content[k] != '|') break;
+                    ++k;
+                    while (k < content.size() && std::isspace(static_cast<unsigned char>(content[k]))) ++k;
+                    if (k >= content.size() || content[k] != '"') break;
+                    ++k;
+                    value += kAnchorValueSep;
+                    while (k < content.size() && content[k] != '"') value += content[k++];
+                    i = k < content.size() ? k + 1 : k;
+                }
             } else {
                 size_t val_start = i;
                 while (i < content.size() && !std::isspace(static_cast<unsigned char>(content[i]))) ++i;

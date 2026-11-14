@@ -7,6 +7,7 @@
 #include "query/bitmap_expr.h"
 #include "query/flat_agg_counter.h"
 #include "index/head_attr.h"
+#include <set>
 #include <tuple>
 #include <algorithm>
 #include <cstring>
@@ -4132,7 +4133,8 @@ bool QueryExecutor::try_fast_aggregate(
             for (const auto& [key, val] : info.ac->attrs) {
                 auto rk = resolve_region_attr_key(*info.sa, info.ac->region, key);
                 if (!rk) return false;
-                if (info.sa->region_value(*rk, static_cast<size_t>(rgn)) != val)
+                if (!anchor_value_matches(info.sa->region_value(*rk, static_cast<size_t>(rgn)), val,
+                                          corpus_.is_multivalue(info.ac->region + "_" + key)))
                     return false;
             }
             anchor_region_rows[ai] = static_cast<size_t>(rgn);
@@ -4726,7 +4728,9 @@ MatchSet QueryExecutor::execute_impl(const TokenQuery& query,
             for (const auto& kv : anchor.anchor_attrs) {
                 bool found = false;
                 for (const auto& pv : rec.props) {
-                    if (pv.first == kv.first && pv.second == kv.second) {
+                    if (pv.first == kv.first
+                        && anchor_value_matches(pv.second, kv.second,
+                                                corpus_.is_multivalue(anchor.anchor_region + "_" + kv.first))) {
                         found = true;
                         break;
                     }
@@ -9305,16 +9309,37 @@ static void sort_parallel_pairs(MatchSet& ms) {
     });
 }
 
+// `with?`: the pairs of the join, and the source hits without a partner beside them (every pair is needed to
+// know which sources are left over: no cap, the total counted)
 MatchSet QueryExecutor::execute_parallel(const TokenQuery& source_query,
                                          const TokenQuery& target_query,
                                          size_t max_matches,
                                          bool count_total) {
+    if (!source_query.parallel_outer) return execute_parallel_core(source_query, target_query, max_matches, count_total, nullptr);
+    std::vector<Match> all_sources;
+    MatchSet ms = execute_parallel_core(source_query, target_query, 0, true, &all_sources);
+    std::set<std::pair<std::vector<CorpusPos>, std::vector<CorpusPos>>> paired;
+    for (const auto& pr : ms.parallel_matches)
+        paired.emplace(std::vector<CorpusPos>(pr.first.positions.begin(), pr.first.positions.end()),
+                       std::vector<CorpusPos>(pr.first.span_ends.begin(), pr.first.span_ends.end()));
+    for (auto& m : all_sources)
+        if (!paired.count({std::vector<CorpusPos>(m.positions.begin(), m.positions.end()),
+                           std::vector<CorpusPos>(m.span_ends.begin(), m.span_ends.end())}))
+            ms.unpaired_sources.push_back(std::move(m));
+    return ms;
+}
+
+MatchSet QueryExecutor::execute_parallel_core(const TokenQuery& source_query,
+                                              const TokenQuery& target_query,
+                                              size_t max_matches,
+                                              bool count_total,
+                                              std::vector<Match>* all_sources) {
     {
         TokenQuery s2, t2;
         const bool a = simplify_bare_strings(corpus_, source_query, s2);
         const bool b = simplify_bare_strings(corpus_, target_query, t2);
         if (a || b)
-            return execute_parallel(a ? s2 : source_query, b ? t2 : target_query, max_matches, count_total);
+            return execute_parallel_core(a ? s2 : source_query, b ? t2 : target_query, max_matches, count_total, all_sources);
     }
     validate_query_name_bindings(source_query, &target_query);
     validate_query_name_bindings(target_query, &source_query);
@@ -9349,7 +9374,8 @@ MatchSet QueryExecutor::execute_parallel(const TokenQuery& source_query,
             throw std::runtime_error(":: " + af.name1 + "." + af.attr1 + " != " + af.name2 + "." + af.attr2
                                      + ": between aligned queries only = is supported");
     // one token either side over one attribute: the class join (executor_classes.cpp)
-    if (auto ms = execute_parallel_class_join(source_query, target_query, merged_alignment, max_matches, count_total))
+    if (!all_sources)
+        if (auto ms = execute_parallel_class_join(source_query, target_query, merged_alignment, max_matches, count_total))
         return std::move(*ms);
 
     TokenQuery src_exec = source_query;
@@ -9394,6 +9420,19 @@ MatchSet QueryExecutor::execute_parallel(const TokenQuery& source_query,
 
     // an attribute the corpus does not have is an error, not 0 hits (a corpus aligned by sentence has s_tuid, no tuid)
     // (a token group's own properties count: `b:<sg> … :: a.s_tuid = b.tuid` or `b.sg_tuid`)
+    // a token group's property written without its layer's prefix (`b.tuid`) is `sg_tuid` (the prefixed name says
+    // whether it is multivalue: u2|u3)
+    auto canon_group_attr = [&](const std::string& attr) -> std::string {
+        for (const TokenQuery* tq : {&source_query, &target_query})
+            for (const auto& tok : tq->tokens) {
+                if (!tok.is_anchor() || !corpus_.is_token_group(tok.anchor_region)) continue;
+                const auto& recs = corpus_.group_index(tok.anchor_region).records();
+                for (size_t i = 0; i < recs.size() && i < 64; ++i)
+                    for (const auto& kv : recs[i].props)
+                        if (attr == kv.first) return tok.anchor_region + "_" + kv.first;
+            }
+        return attr;
+    };
     auto is_group_prop = [&](const std::string& attr) {
         for (const TokenQuery* tq : {&source_query, &target_query})
             for (const auto& tok : tq->tokens) {
@@ -9412,6 +9451,7 @@ MatchSet QueryExecutor::execute_parallel(const TokenQuery& source_query,
                 throw std::runtime_error(unknown_alignment_attr_message(corpus_, normalize_attr(*a)));
 
     MatchSet source_set = execute(src_exec, 0, true, 0, 0, 0, 1, nullptr, true);
+    if (all_sources) *all_sources = source_set.matches;
     NameIndexMap src_names = build_name_map(source_query);
     NameIndexMap tgt_names = build_name_map(target_query);
 
@@ -9461,8 +9501,8 @@ MatchSet QueryExecutor::execute_parallel(const TokenQuery& source_query,
     // alignment value appears on the (already computed) source side.
     if (filters.size() == 1 && !include_empty_alignment_values_) {
         const auto& af = filters[0];
-        std::string an1 = normalize_attr(af.attr1);
-        std::string an2 = normalize_attr(af.attr2);
+        std::string an1 = canon_group_attr(normalize_attr(af.attr1));
+        std::string an2 = canon_group_attr(normalize_attr(af.attr2));
         const bool target_simple =
             target_query.tokens.size() == 1 &&
             target_query.relations.empty() &&
@@ -9626,8 +9666,8 @@ MatchSet QueryExecutor::execute_parallel(const TokenQuery& source_query,
 
     if (filters.size() == 1) {
         const auto& af = filters[0];
-        std::string an1 = normalize_attr(af.attr1);
-        std::string an2 = normalize_attr(af.attr2);
+        std::string an1 = canon_group_attr(normalize_attr(af.attr1));
+        std::string an2 = canon_group_attr(normalize_attr(af.attr2));
         if (corpus_.has_attr(an1) && corpus_.has_attr(an2)
             && !is_anchor_label(source_query, af.name1)
             && !is_anchor_label(target_query, af.name2)) {
@@ -9646,8 +9686,8 @@ MatchSet QueryExecutor::execute_parallel(const TokenQuery& source_query,
     // comparing every source hit with every target hit.
     if (filters.size() == 1 && !include_empty_alignment_values_) {
         const auto& af = filters[0];
-        const std::string an1 = normalize_attr(af.attr1);
-        const std::string an2 = normalize_attr(af.attr2);
+        const std::string an1 = canon_group_attr(normalize_attr(af.attr1));
+        const std::string an2 = canon_group_attr(normalize_attr(af.attr2));
         if ((alignment_attr_is_supported(corpus_, an1) || is_group_prop(an1))
             && (alignment_attr_is_supported(corpus_, an2) || is_group_prop(an2))) {
             // same semantics as alignment_values_match: whole values when both sides are
@@ -9763,8 +9803,8 @@ MatchSet QueryExecutor::execute_parallel(const TokenQuery& source_query,
         for (const auto& t : target_set.matches) {
             bool aligned = true;
             for (const auto& af : filters) {
-                std::string an1 = normalize_attr(af.attr1);
-                std::string an2 = normalize_attr(af.attr2);
+                std::string an1 = canon_group_attr(normalize_attr(af.attr1));
+                std::string an2 = canon_group_attr(normalize_attr(af.attr2));
                 if (!alignment_attr_is_supported(corpus_, an1)
                     || !alignment_attr_is_supported(corpus_, an2)) {
                     aligned = false;
@@ -10520,7 +10560,8 @@ MatchSet QueryExecutor::execute_region_enumeration(const std::vector<AnchorConst
             const std::string wanted_val = val;
             auto rk = resolve_region_attr_key(sa, enum_ac->region, key);
             if (rk) {
-                if (std::string(sa.region_value(*rk, ri)) != wanted_val) {
+                if (!anchor_value_matches(sa.region_value(*rk, ri), wanted_val,
+                                          corpus_.is_multivalue(enum_ac->region + "_" + key))) {
                     attr_ok = false;
                     break;
                 }
@@ -10531,7 +10572,7 @@ MatchSet QueryExecutor::execute_region_enumeration(const std::vector<AnchorConst
             // (e.g. b:<s text_lang="Dutch"> where language lives on text).
             auto super_val = lookup_super_region_attr_value(
                 corpus_, sa, enum_ac->region, ri, key);
-            if (!super_val || *super_val != wanted_val) {
+            if (!super_val || !anchor_value_matches(*super_val, wanted_val)) {
                 attr_ok = false;
                 break;
             }
@@ -10583,7 +10624,7 @@ struct AnchorRowCheck {
             const std::string wanted_val = val;
             auto rk = resolve_region_attr_key(sa, region_name, key);
             if (rk) {
-                if (sa.region_value(*rk, ri) != wanted_val) return false;
+                if (!anchor_value_matches(sa.region_value(*rk, ri), wanted_val, corpus.is_multivalue(region_name + "_" + key))) return false;
                 continue;
             }
 
@@ -10591,7 +10632,7 @@ struct AnchorRowCheck {
             // containing text.text_lang when s itself has no lang attr).
             auto super_val = lookup_super_region_attr_value(
                 corpus, sa, region_name, ri, key);
-            if (!super_val || *super_val != wanted_val) return false;
+            if (!super_val || !anchor_value_matches(*super_val, wanted_val)) return false;
         }
         return true;
     }

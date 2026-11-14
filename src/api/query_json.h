@@ -42,6 +42,10 @@ struct QueryOptions {
     /// the element name of region_xml's elements (empty: the structure's own name): a token-group layer `sg` of
     /// sentences is delivered as `<s …>`
     std::string region_xml_tag;
+    /// `"group": "source"` on an aligned (`with`) query: one row per source hit, `{source, partners: [...]}`, paged by
+    /// source (offset / limit count rows, page.total = rows, `total_pairs` the pairs); with `with?` a source without a
+    /// partner is a row with no partners
+    bool group_by_source = false;
     std::vector<std::string> attrs;  // empty = all token attributes in JSON; else only these
     /// When true: only `/pattern/` is regex; quoted strings are literal (matches `--strict-quoted-strings` on CLI).
     bool strict_quoted_strings = false;
@@ -270,6 +274,7 @@ struct ProgramOptions {
     bool total     = false;
     /// The hit pages the program returns (a query, `sort`, `cat`): as QueryOptions::sentence / ::fragment.
     bool sentence  = false;
+    bool group_by_source = false;   // as QueryOptions::group_by_source
     std::string region_xml_tag;   // as QueryOptions::region_xml_tag
     bool region_xml = false;   // as QueryOptions::region_xml
     bool fragment  = false;

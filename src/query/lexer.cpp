@@ -40,6 +40,30 @@ bool Lexer::scan_region_anchor_body(size_t from, size_t* end) const {
             ++i;
             continue;
         }
+        // `key in ("a", "b")`: alternatives
+        {
+            size_t j = i;
+            while (j < s.size() && std::isspace(static_cast<unsigned char>(s[j]))) ++j;
+            if (j + 1 < s.size() && s[j] == 'i' && s[j + 1] == 'n') {
+                size_t k = j + 2;
+                while (k < s.size() && std::isspace(static_cast<unsigned char>(s[k]))) ++k;
+                if (k < s.size() && s[k] == '(') {
+                    ++k;
+                    while (true) {
+                        while (k < s.size() && (std::isspace(static_cast<unsigned char>(s[k])) || s[k] == ',')) ++k;
+                        if (k >= s.size()) return false;
+                        if (s[k] == ')') { ++k; break; }
+                        if (s[k] != '"' && s[k] != '\'') return false;
+                        char q = s[k++];
+                        while (k < s.size() && s[k] != q) k += (s[k] == '\\' && k + 1 < s.size()) ? 2 : 1;
+                        if (k >= s.size()) return false;
+                        ++k;
+                    }
+                    i = k;
+                    continue;
+                }
+            }
+        }
         if (i >= s.size() || s[i] != '=') return false;
         ++i;
         if (i < s.size() && (s[i] == '"' || s[i] == '\'')) {
@@ -47,6 +71,19 @@ bool Lexer::scan_region_anchor_body(size_t from, size_t* end) const {
             while (i < s.size() && s[i] != q) i += (s[i] == '\\' && i + 1 < s.size()) ? 2 : 1;
             if (i >= s.size()) return false;
             ++i;
+            // `"a"|"b"`: alternatives
+            while (true) {
+                size_t k = i;
+                while (k < s.size() && std::isspace(static_cast<unsigned char>(s[k]))) ++k;
+                if (k >= s.size() || s[k] != '|') break;
+                ++k;
+                while (k < s.size() && std::isspace(static_cast<unsigned char>(s[k]))) ++k;
+                if (k >= s.size() || (s[k] != '"' && s[k] != '\'')) break;
+                char q2 = s[k++];
+                while (k < s.size() && s[k] != q2) k += (s[k] == '\\' && k + 1 < s.size()) ? 2 : 1;
+                if (k >= s.size()) return false;
+                i = k + 1;
+            }
         } else {
             size_t v0 = i;   // unquoted value: anything up to space or `>` (as the anchor parser reads it)
             while (i < s.size() && !std::isspace(static_cast<unsigned char>(s[i])) && s[i] != '>') ++i;
