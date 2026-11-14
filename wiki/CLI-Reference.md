@@ -338,6 +338,22 @@ hit of a `/query` with `"fragment": true` also carries:
 FQS passes `"fragment": true` through (and TEITOK sends it for projects
 without `xmlfiles/`, where it also shows sentences by default).
 
+### Regions as elements (`"region_xml": true`)
+
+A named region anchor (`a:<s …>`, also each side of `a:<s …> with b:<s …> :: a.s_tuid = b.s_tuid`) is
+reported per hit in `named_regions` with its attributes (`attrs`: `tuid`, `id`, …). With `"region_xml": true`
+(`/query`, and the hit pages of `/run`) each also gets `xml`: the region as its own element, its start tag
+carrying all the region's attributes and its tokens as `<tok>` children (`attrs` chooses their attributes),
+
+```json
+"a": {"struct": "s", "attrs": {"tuid": "u0", "id": "s-1"},
+      "xml": "<s tuid=\"u0\" id=\"s-1\"><tok id=\"w-1\" lemma=\"the\">the</tok> …</s>"}
+```
+
+A region of more than 5000 tokens is cut (`"xml_truncated": true`). `tabulate` over aligned pairs reads
+the fields of both sides (`tabulate a.id, a.s_tuid, b.id, b.text_id`); a region attribute may be written with
+or without its structure's prefix (`a.s_tuid` / `a.tuid`, `a.s_id` / `a.id`).
+
 ### Counts by several fields (`count by A, B`)
 
 With one field `count by` returns `rows` (the top `group_limit` values, default

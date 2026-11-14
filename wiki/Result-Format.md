@@ -68,8 +68,9 @@ A hit:
 - `tokens[]`: `{pos, <attribute>: value, …}`, with `id` and `group` where they apply;
 - `groups[]`: per query token `{index, id, name, start, end}`; per region anchor also `region`,
   `region_id`, `attrs`, `tok_ids[]`;
-- optional: `named_regions`, `aligned[]` (option `aligned`), `fragment` and `highlight_map`
-  (option `fragment`), `kwic_view` (option `kwic_view`: KonText's line, see
+- optional: `named_regions` (per region anchor `{struct, region_idx, start, end, id, attrs}`, and with
+  option `region_xml` its `xml`: the region as its own element), `aligned[]` (option `aligned`), `fragment`
+  and `highlight_map` (option `fragment`), `kwic_view` (option `kwic_view`: KonText's line, see
   [CLI Reference](CLI-Reference.md#kontexts-lines-kwic_view-default_attr)).
 
 With `total: "async"`, `page.total` is the count so far, `page.total_exact` is `false`, and

@@ -725,6 +725,7 @@ ServerResponse ServerApi::run(const std::string& body_in) {
     // the hit pages the program returns (a query, `sort`, `cat`), as /query
     opts.sentence   = json_extract_bool(body, "sentence", false);
     opts.fragment   = json_extract_bool(body, "fragment", false);
+    opts.region_xml = json_extract_bool(body, "region_xml", false);
     opts.group_limit = json_extract_num(body, "group_limit", 1000);
     opts.child_limit = json_extract_num(body, "child_limit", 20);
     opts.subcorpus_request = sub_req;
@@ -845,6 +846,7 @@ ServerResponse ServerApi::query(const std::string& body_in) {
     opts.debug     = json_extract_bool(body, "debug", false);
     opts.sentence  = json_extract_bool(body, "sentence", false);
     opts.fragment  = json_extract_bool(body, "fragment", false);
+    opts.region_xml = json_extract_bool(body, "region_xml", false);
     opts.aligned   = json_extract_str(body, "aligned");
     opts.aligned_where = json_extract_str(body, "aligned_where");
     opts.aligned_max = json_extract_num(body, "aligned_max", 0);

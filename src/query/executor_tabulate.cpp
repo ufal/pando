@@ -61,6 +61,12 @@ std::string read_tabulate_field(const Corpus& corpus, const Match& m,
                 if (rattr.size() > 5 && rattr.substr(0, 5) == "feats" && rattr.find('.') != std::string::npos)
                     rattr[rattr.find('.')] = '_';
                 auto rkey = resolve_region_attr_key(sa, rr.struct_name, rattr);
+                // `a.s_tuid`, `a.s_id`: the index's own names for the attributes of `s` (as `::`
+                // and `region_attrs` have them), for `tuid`, `id`
+                if (!rkey && rattr.size() > rr.struct_name.size() + 1
+                    && rattr.compare(0, rr.struct_name.size(), rr.struct_name) == 0
+                    && rattr[rr.struct_name.size()] == '_')
+                    rkey = resolve_region_attr_key(sa, rr.struct_name, rattr.substr(rr.struct_name.size() + 1));
                 if (rkey)
                     return render_date_part(std::string(sa.region_value(*rkey, rr.region_idx)));
                 // `t.cpos`: where the region starts (as `a.cpos` for a token), unless the

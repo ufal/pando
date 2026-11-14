@@ -1053,8 +1053,12 @@ static MatchSet merge_parallel_pairs(const MatchSet& ms, const NameIndexMap& sou
             m.positions.push_back(t.positions[i]);
             if (ends) m.span_ends.push_back(t.span_ends.empty() ? t.positions[i] : t.span_ends[i]);
         }
+        // region anchors (`a:<s …> with b:<s …>`): the target's, beside the source's (a name in both
+        // keeps the source's)
+        for (const auto& [name, rr] : t.named_regions) m.named_regions.emplace(name, rr);
         out.matches.push_back(std::move(m));
     }
+    out.pair_source_width = offset;
     out.num_tokens = offset + (pairs.empty() ? 0 : pairs.front().second.positions.size());
     out.total_count = out.matches.size();
     return out;
@@ -1431,8 +1435,16 @@ static void emit_field_json(std::ostream& out, const std::string& val, bool is_m
 /// forms, the indices of the hit's own tokens in it (query tokens and bound subtrees, so a gap
 /// stays unmarked), the document and the first hit token's id. Without `s` regions: 15 tokens
 /// on either side.
-static void emit_row_context_json(std::ostream& out, const Corpus& corpus, const Match& m) {
-    std::vector<CorpusPos> hit = m.matched_positions();
+static void emit_row_context_json(std::ostream& out, const Corpus& corpus, const Match& m,
+                                  size_t pair_source_width = 0) {
+    // an aligned pair has its two sides in different sentences or texts: the example is the source's
+    // sentence, not a hull from one to the other
+    Match src;
+    if (pair_source_width > 0 && pair_source_width < m.positions.size()) {
+        src.positions.assign(m.positions.begin(), m.positions.begin() + pair_source_width);
+        if (!m.span_ends.empty()) src.span_ends.assign(m.span_ends.begin(), m.span_ends.begin() + pair_source_width);
+    }
+    std::vector<CorpusPos> hit = (src.positions.empty() ? m : src).matched_positions();
     if (hit.empty() || !corpus.has_attr("form")) { out << "null"; return; }
     std::sort(hit.begin(), hit.end());
     hit.erase(std::unique(hit.begin(), hit.end()), hit.end());
@@ -1494,7 +1506,7 @@ static void emit_tabulate_json(std::ostream& out, const Corpus& corpus, const Ma
     out << "\n  ],\n  \"row_contexts\": [\n";
     for (size_t i = start; i < end; ++i) {
         out << (i > start ? ",\n    " : "    ");
-        emit_row_context_json(out, corpus, ms.matches[i - base]);
+        emit_row_context_json(out, corpus, ms.matches[i - base], ms.pair_source_width);
     }
     out << "\n  ]\n}}\n";
     } catch (const std::exception& e) {
@@ -2036,7 +2048,7 @@ static QueryOptions query_options_of(const ProgramOptions& opts) {
     QueryOptions qopts;
     qopts.limit = opts.limit; qopts.offset = opts.offset; qopts.max_total = opts.max_total;
     qopts.context = opts.context; qopts.total = opts.total; qopts.attrs = opts.attrs;
-    qopts.sentence = opts.sentence; qopts.fragment = opts.fragment;
+    qopts.sentence = opts.sentence; qopts.fragment = opts.fragment; qopts.region_xml = opts.region_xml;
     qopts.default_attr = opts.default_attr; qopts.kwic_view = opts.kwic_view;
     return qopts;
 }
@@ -2165,7 +2177,7 @@ static std::string run_program_piece(Corpus& corpus, ProgramSession& ps, const s
                          opts.coll_max_items, opts.coll_stoplist, opts.max_count_hits})
             o += std::to_string(v) + ",";
         o += std::to_string(opts.context) + "," + std::to_string(opts.coll_left) + "," + std::to_string(opts.coll_right)
-             + (opts.total ? ",t" : ",-") + (opts.sentence ? ",s" : ",-") + (opts.fragment ? ",f" : ",-");
+             + (opts.total ? ",t" : ",-") + (opts.sentence ? ",s" : ",-") + (opts.fragment ? ",f" : ",-") + (opts.region_xml ? ",x" : ",-");
         for (const auto& m : opts.coll_measures) o += "," + m;
         o += std::string(",b=") + dcoll_baseline_name(opts.dcoll_baseline);
         if (opts.coll_count_hits) o += ",per-hit";
@@ -2582,6 +2594,9 @@ static std::string run_program_piece(Corpus& corpus, ProgramSession& ps, const s
                         MatchSet page = ex.execute(hs->st().query, upto, true, 0, 0, 0, std::max(1u, threads));
                         if (page.total_exact) hs->know_total(page.total_count, true);
                         emit_tabulate_json(out, corpus, page, stmt.command, nm_to_use);
+                    } else if (nm_tgt_parallel && !full().parallel_matches.empty()) {
+                        // aligned pairs: one row per pair, the target's names after the source's
+                        emit_tabulate_json(out, corpus, counted(), stmt.command, counted_nm());
                     } else {
                         emit_tabulate_json(out, corpus, full(), stmt.command, nm_to_use);
                     }

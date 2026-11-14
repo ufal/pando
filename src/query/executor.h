@@ -765,6 +765,9 @@ void sort_matches_by_position(std::vector<Match>& matches);
 struct MatchSet {
     std::vector<Match> matches;
     size_t num_tokens = 0;
+    /// merged aligned pairs (merge_parallel_pairs): the number of positions of the source side, the
+    /// pair's first ones (0: not pairs); a pair's example is its source's sentence
+    size_t pair_source_width = 0;
 
     size_t total_count = 0;
     bool   total_exact = true;

@@ -129,11 +129,28 @@ bool xml_name_ok(const std::string& n) {
 /// Token id for the fragment / highlight map: the corpus' own `id` attribute
 /// when it has one (TEITOK xml:ids), else `w-<position + 1>`.
 
+/// `<tok id=… attr=… head=…>form</tok>` for position p, `attrs` the positional attributes to show.
+static void append_tok_xml(std::string& out, const Corpus& corpus, CorpusPos p,
+                           const std::vector<std::pair<std::string, const PositionalAttr*>>& attrs) {
+    const auto& form = corpus.attr("form");
+    out += "<tok id=\"" + xml_esc(fragment_tok_id(corpus, p)) + "\"";
+    for (const auto& [name, pa] : attrs) {
+        if (name == "head" && corpus.has_deps()) continue;   // written below, as the head's token id
+        std::string_view v = pa->value_at(p);
+        if (v.empty() || v == "_") continue;
+        out += ' ' + name + "=\"" + xml_esc(v) + "\"";
+    }
+    if (corpus.has_deps()) {
+        const CorpusPos h = corpus.deps().head(p);
+        if (h != NO_HEAD && h >= 0) out += " head=\"" + xml_esc(fragment_tok_id(corpus, h)) + "\"";
+    }
+    out += '>' + xml_esc(form.value_at(p)) + "</tok>";
+}
+
 /// The context [lo, hi] as TEITOK-style XML: `<s id="s-N">` around sentence
 /// parts, `<tok id=… attr=… head=…>form</tok>`, tokens separated by spaces.
 std::string build_fragment(const Corpus& corpus, CorpusPos lo, CorpusPos hi,
                            const std::vector<std::string>& attr_names) {
-    const auto& form = corpus.attr("form");
     const StructuralAttr* s = corpus.has_structure("s") ? &corpus.structure("s") : nullptr;
     std::vector<std::pair<std::string, const PositionalAttr*>> attrs;
     for (const auto& a : attr_names) {
@@ -153,20 +170,38 @@ std::string build_fragment(const Corpus& corpus, CorpusPos lo, CorpusPos hi,
         } else if (p > lo) {
             out += ' ';
         }
-        out += "<tok id=\"" + xml_esc(fragment_tok_id(corpus, p)) + "\"";
-        for (const auto& [name, pa] : attrs) {
-            std::string_view v = pa->value_at(p);
-            if (v.empty() || v == "_") continue;
-            out += ' ' + name + "=\"" + xml_esc(v) + "\"";
-        }
-        if (corpus.has_deps()) {
-            const CorpusPos h = corpus.deps().head(p);
-            if (h != NO_HEAD && h >= 0) out += " head=\"" + xml_esc(fragment_tok_id(corpus, h)) + "\"";
-        }
-        out += '>' + xml_esc(form.value_at(p)) + "</tok>";
+        append_tok_xml(out, corpus, p, attrs);
     }
     if (open_s >= 0) out += "</s>";
     return out;
+}
+
+/// A region as its own element: `<s id=… tuid=…>` with every attribute of the region (what `named_regions`
+/// lists as `attrs`), its tokens as `<tok>` children, `</s>`. Cut after kRegionXmlMaxTokens tokens
+/// (`truncated`; the element is still closed). A structure or attribute name that is no XML name is left out.
+static constexpr size_t kRegionXmlMaxTokens = 5000;
+static std::string build_region_xml(const Corpus& corpus, const std::string& struct_name,
+                                    const std::vector<std::pair<std::string, std::string>>& region_attrs,
+                                    CorpusPos lo, CorpusPos hi, const std::vector<std::string>& attr_names,
+                                    bool& truncated) {
+    std::vector<std::pair<std::string, const PositionalAttr*>> attrs;
+    for (const auto& a : attr_names) {
+        if (a == "form" || a == "id" || !corpus.has_attr(a) || Corpus::is_internal_attr_name(a) || !xml_name_ok(a))
+            continue;
+        attrs.emplace_back(a, &corpus.attr(a));
+    }
+    const std::string tag = xml_name_ok(struct_name) ? struct_name : "region";
+    std::string out = "<" + tag;
+    for (const auto& [name, value] : region_attrs)
+        if (xml_name_ok(name)) out += ' ' + name + "=\"" + xml_esc(value) + "\"";
+    out += '>';
+    truncated = false;
+    for (CorpusPos p = lo; p <= hi; ++p) {
+        if (p - lo >= static_cast<CorpusPos>(kRegionXmlMaxTokens)) { truncated = true; break; }
+        if (p > lo) out += ' ';
+        append_tok_xml(out, corpus, p, attrs);
+    }
+    return out + "</" + tag + ">";
 }
 
 size_t region_attr_vocab(const Corpus& corpus,
@@ -369,6 +404,13 @@ static void emit_hit_json(std::ostringstream& out, const Corpus& corpus, const M
             if (ns.start != NO_HEAD) out << ", \"start\": " << ns.start << ", \"end\": " << ns.end;
             if (!ns.id.empty()) out << ", \"id\": " << jstr(ns.id);
             write_region_attrs(out, ns.attrs);
+            if (opts.region_xml && ns.start != NO_HEAD) {
+                bool cut = false;
+                out << ", \"xml\": "
+                    << jstr(build_region_xml(corpus, ns.struct_name, ns.attrs, ns.start, ns.end,
+                                             opts.attrs.empty() ? corpus.attr_names() : opts.attrs, cut));
+                if (cut) out << ", \"xml_truncated\": true";
+            }
             out << "}";
             first_nr = false;
         }

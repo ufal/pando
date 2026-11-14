@@ -87,6 +87,7 @@ pando::QueryOptions parse_query_opts(const char* opts_json) {
     v = json_get(j, "debug");        if (v == "true" || v == "1") opts.debug = true;
     v = json_get(j, "sentence");     if (v == "true" || v == "1") opts.sentence = true;
     v = json_get(j, "fragment");     if (v == "true" || v == "1") opts.fragment = true;
+    v = json_get(j, "region_xml");      if (v == "true" || v == "1") opts.region_xml = true;
     // a random sample / shuffled order (as pando-server's /query; the same seed, the same hits)
     v = json_get(j, "sample");       if (!v.empty()) try { opts.sample = std::stoull(v); } catch (...) {}
     v = json_get(j, "shuffle");      if (v == "true" || v == "1") opts.shuffle = true;
@@ -115,6 +116,7 @@ pando::ProgramOptions parse_program_opts(const char* opts_json) {
     v = json_get(j, "total");           if (v == "true" || v == "1") opts.total = true;
     v = json_get(j, "sentence");        if (v == "true" || v == "1") opts.sentence = true;
     v = json_get(j, "fragment");        if (v == "true" || v == "1") opts.fragment = true;
+    v = json_get(j, "region_xml");      if (v == "true" || v == "1") opts.region_xml = true;
     v = json_get(j, "strict_quoted_strings");
     if (v == "true" || v == "1")
         opts.strict_quoted_strings = true;
