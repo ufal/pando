@@ -218,7 +218,7 @@ std::optional<MatchSet> QueryExecutor::execute_manatee(const TokenQuery& q, size
         size_t i = 0, o = 0;
         while (i < order.size() && o < regions.size()) {
             const CorpusPos b = beg(order[i]), e = end(order[i]);
-            const auto [ob, oe] = regions[o];
+            const CorpusPos ob = regions[o].first, oe = regions[o].second;  // captured below: no structured binding
             if (b < ob) {           // the first hit starting at the region or later
                 i = static_cast<size_t>(std::partition_point(order.begin() + static_cast<long>(i), order.end(),
                                                              [&](size_t x) { return beg(x) < ob; }) - order.begin());

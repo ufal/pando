@@ -29,8 +29,9 @@ std::vector<size_t> merge_in(const Ranges& hits, const std::vector<size_t>& orde
     std::vector<size_t> kept;
     size_t i = 0, o = 0;
     while (i < order.size() && o < ranges.size()) {
-        const auto [b, e] = hits[order[i]];
-        const auto [rb, re] = ranges[o];
+        // plain variables, not structured bindings: the lambdas below capture them (C++20 only; Apple clang 15 rejects it)
+        const CorpusPos b = hits[order[i]].first, e = hits[order[i]].second;
+        const CorpusPos rb = ranges[o].first, re = ranges[o].second;
         if (b < rb) {
             i = static_cast<size_t>(std::partition_point(order.begin() + static_cast<long>(i), order.end(),
                                                          [&](size_t x) { return hits[x].first < rb; }) - order.begin());

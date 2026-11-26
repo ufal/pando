@@ -1189,7 +1189,8 @@ void StreamingBuilder::finalize() {
         }
         // declared relation layers (declare_relation): a pointer layer's edges written (sorted), an equivalence
         // layer as declared (measured by pando-index after the build)
-        for (const auto& [layer, _] : relation_edges_) {
+        for (const auto& entry : relation_edges_) {
+            const std::string& layer = entry.first;  // captured below: no structured binding
             const bool known = std::any_of(declared_relations_.begin(), declared_relations_.end(), [&](const RelationDecl& r) {
                 return r.name == layer && r.kind == RelationDecl::Kind::Pointer;
             });

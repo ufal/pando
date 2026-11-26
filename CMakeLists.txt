@@ -10,6 +10,11 @@ include(CTest)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+# C++20 features that newer clang accepts in C++17 mode with only a warning (e.g. lambdas capturing structured
+# bindings) are hard errors on older compilers (Apple clang 15): make them errors here too
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Werror=c++20-extensions>)
+endif()
 
 # Optional: HTTP server (cpp-httplib, header-only)
 include(FetchContent)
