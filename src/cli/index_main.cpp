@@ -305,6 +305,7 @@ int main(int argc, char* argv[]) {
     bool split_feats = false;
     std::optional<std::vector<std::string>> misc_keys;   // --misc-keys
     std::vector<std::string> multivalue;   // --multivalue a,b: declared multivalue (values joined by '|')
+    bool allow_ambiguous_names = false;    // --allow-ambiguous-names: token attributes named like struct_attr
     bool format_vertical = false;
     bool format_jsonl = false;
     bool overlay_index = false;
@@ -318,6 +319,7 @@ int main(int argc, char* argv[]) {
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--split-feats") split_feats = true;
+        else if (a == "--allow-ambiguous-names") allow_ambiguous_names = true;
         else if ((a == "--misc-keys" && i + 1 < argc) || a.rfind("--misc-keys=", 0) == 0) {
             std::string v = a == "--misc-keys" ? argv[++i] : a.substr(12);
             misc_keys.emplace();
@@ -371,6 +373,8 @@ int main(int argc, char* argv[]) {
                   << "  --multivalue A,B  Attributes whose values hold several values joined by '|' (a token\n"
                   << "                    attribute, or a region one as s_tuid): A=\"x|y\" matches \"x\" and \"y\";\n"
                   << "                    a.A = b.A when they share one (as TEITOK settings' multivalue)\n"
+                  << "  --allow-ambiguous-names  build even when a token attribute is named like a region\n"
+                  << "                    attribute (cw_feats beside a structure cw); refused by default\n"
                   << "  --misc-keys none|K1,K2  MISC keys indexed as attributes of their own (default:\n"
                   << "                    tuid,Translit,Vform,LTranslt,Root,CorrectForm,Gloss; none: no MISC)\n"
                   << "  --head-attrs auto|none|A[,B...]  head attributes (default auto: upos, deprel,\n"
@@ -474,6 +478,7 @@ int main(int argc, char* argv[]) {
         builder.set_split_feats(split_feats);
         if (misc_keys) builder.set_misc_keys(*misc_keys);
         for (const auto& m : multivalue) builder.declare_multivalue(m);
+        builder.builder().set_allow_ambiguous_names(allow_ambiguous_names);
 
         auto t0 = std::chrono::steady_clock::now();
         int64_t prev_tokens = 0;

@@ -78,6 +78,9 @@ public:
     void declare_overlapping(const std::string& s)  { declared_overlapping_.insert(s); }
     void declare_zerowidth(const std::string& s)    { declared_zerowidth_.insert(s); }
     void declare_multivalue(const std::string& s)   { declared_multivalue_.insert(s); }
+    /// Build even when a token attribute reads as a region attribute (`cw_feats` beside a structure `cw`:
+    /// attr_names.h); without it finalize() refuses such names.
+    void set_allow_ambiguous_names(bool v)          { allow_ambiguous_names_ = v; }
 
     /// A relation layer from its declaration (relation_decl.h, as in corpus.info: `pointer,label=rel,scope=doc`,
     /// `equivalence,attr=coref`); throws on a malformed one. A pointer layer's edges come by add_relation_edge (a layer
@@ -156,6 +159,7 @@ private:
     CorpusPos corpus_size_ = 0;
     bool finalized_ = false;
     bool overlay_standoff_only_ = false;
+    bool allow_ambiguous_names_ = false;
     bool has_deps_ = false;
 
     std::unordered_map<std::string, std::unique_ptr<AttrState>> attrs_;

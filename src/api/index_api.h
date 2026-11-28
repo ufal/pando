@@ -63,6 +63,9 @@ public:
     // Declare a multivalue attribute (a token attribute, or a region attribute as `s_tuid`): its values hold
     // several values joined by '|' (convert another separator before adding). Call before finalize().
     void declare_multivalue(const std::string& name);
+    /// Build even when a token attribute is named like a region attribute (`cw_feats` beside a structure
+    /// `cw`); refused by finalize() otherwise. An exact clash with a region attribute is always refused.
+    void set_allow_ambiguous_names(bool allow);
 
     // Declare a relation layer (relation_decl.h, as in corpus.info: "pointer,label=rel,scope=doc" for links given
     // edge by edge, "equivalence,attr=coref" for classes named by an attribute's values). Call before finalize().

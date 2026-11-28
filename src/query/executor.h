@@ -338,16 +338,20 @@ inline CorpusPos resolve_token_label_pair(const Match& src, const NameIndexMap& 
     return NO_HEAD;
 }
 
-/// Normalize attribute names from queries: `namespace/key` → `namespace.key` (except
-/// `feats/Feature`, which stays slash-separated or maps to `feats#Feature` / `feats_Feature`
-/// when a split column exists — same rules as QueryExecutor::normalize_attr).
+/// Normalize attribute names from queries: `namespace/key` → `namespace.key`, except `col/Key` on a
+/// feature-bundle column (kv_bundle_column), which stays slash-separated or maps to the split column
+/// `col#Key` (for feats also the legacy `feats_Key`) when one exists — as QueryExecutor::normalize_attr.
 std::string normalize_query_attr_name(const Corpus& corpus, const std::string& attr);
 
-/// True if `name` is `feats/Feature` (UD sub-key on combined `feats` column, query form).
-bool feats_is_subkey(const std::string& name, std::string& feat_name_out);
+/// A feature-bundle column (`Key=Val|…`): a token attribute declared kv_pipe, or `feats` (a bundle by
+/// default, also in indexes without the declaration). The declaration decides, not the name.
+bool kv_bundle_column(const Corpus& corpus, const std::string& column);
 
-/// True if corpus has a materialized UD split column for `feat_name` (`feats#Name` or legacy `feats_Name`).
-bool corpus_has_ud_split_feats_column(const Corpus& corpus, const std::string& feat_name);
+/// True if `name` is `col/Key` on a feature-bundle column of the corpus (query form): sets the column and key.
+bool kv_subkey(const Corpus& corpus, const std::string& name, std::string& column_out, std::string& key_out);
+
+/// True if the corpus has a materialized split column for `col/Key` (`col#Key`; for feats also `feats_Key`).
+bool kv_split_column_exists(const Corpus& corpus, const std::string& column, const std::string& key);
 /// Value for one UD feature from a combined `feats` blob (`Key=Val|…`), or `"_"` if absent.
 std::string feats_extract_value(std::string_view feats_blob, const std::string& feat_name);
 
@@ -1451,6 +1455,8 @@ private:
     const Regex& regex_for(const std::string& pattern) const;
     /// A REGEX / `!= /re/` leaf's pattern against one value.
     bool leaf_regex_eval(std::string_view val, const AttrCondition& ac) const;
+    /// A `col/Key` leaf (=, !=, regex, != regex) on one feature bundle `Key=Val|…`; a missing key reads as "_".
+    bool kv_entry_test(std::string_view bundle, const std::string& key, const AttrCondition& ac) const;
     /// P7.4: when `c` reads only `pa` (AND / OR of plain leaves on it; null = every
     /// token), `ids[id]` = whether the tokens with lexicon id `id` satisfy it.
     bool condition_ids_on_attr(const ConditionPtr& c, const PositionalAttr& pa,

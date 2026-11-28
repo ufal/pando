@@ -110,7 +110,10 @@ For "a verb without a subject" use `[upos="VERB" & not child [deprel="nsubj"]]`.
 
 Attributes declared `kv_pipe` hold `Key=Value|Key=Value` strings, as UD `feats`. `[feats/Number="Plur"]`
 matches a token whose feats contain `Number=Plur`; `feats/Number` works wherever an attribute does
-(`count by feats/Number`, `tabulate a.feats/Number`).
+(`count by feats/Number`, `tabulate a.feats/Number`). The declaration decides, not the name: every
+`kv_pipe` attribute takes `col/Key` the same way (`feats` is one by default, also in indexes without the
+declaration). `=`, `!=` and regex (`[feats/Case=/Nom|Acc/]`) work on the value; a token without the key
+reads as `_`. `col/Key` on an attribute that is not declared `kv_pipe` is an error.
 
 ## Regions
 

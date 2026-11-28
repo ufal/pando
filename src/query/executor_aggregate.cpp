@@ -411,11 +411,11 @@ bool build_aggregate_plan_impl(const Corpus& corpus, const std::vector<std::stri
             }
         }
         std::string attr = normalize_query_attr_name(corpus, attr_spec);
-        std::string feat_name;
-        if (feats_is_subkey(attr, feat_name) && corpus.has_attr("feats")) {
-            if (!corpus_has_ud_split_feats_column(corpus, feat_name)) {
+        std::string feat_name, kv_col;
+        if (kv_subkey(corpus, attr, kv_col, feat_name)) {
+            if (!kv_split_column_exists(corpus, kv_col, feat_name)) {
                 col.kind = AggregateBucketData::Column::Kind::FeatsComposite;
-                col.pa = &corpus.attr("feats");
+                col.pa = &corpus.attr(kv_col);
                 col.feats_sub_key = feat_name;
                 out.columns.push_back(std::move(col));
                 continue;

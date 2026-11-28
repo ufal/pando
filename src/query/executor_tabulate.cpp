@@ -115,10 +115,10 @@ std::string read_tabulate_field(const Corpus& corpus, const Match& m,
     if (attr_spec == "cpos" && !corpus.has_attr("cpos"))
         return std::to_string(pos);
     std::string attr = normalize_query_attr_name(corpus, attr_spec);
-    std::string feat_name;
-    if (feats_is_subkey(attr, feat_name) && corpus.has_attr("feats")) {
-        if (!corpus_has_ud_split_feats_column(corpus, feat_name)) {
-            const auto& pa = corpus.attr("feats");
+    std::string feat_name, kv_col;
+    if (kv_subkey(corpus, attr, kv_col, feat_name)) {
+        if (!kv_split_column_exists(corpus, kv_col, feat_name)) {
+            const auto& pa = corpus.attr(kv_col);
             return render_date_part(std::string(feats_extract_value(pa.value_at(pos), feat_name)));
         }
     }

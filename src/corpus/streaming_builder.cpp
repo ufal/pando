@@ -1,4 +1,5 @@
 #include "corpus/streaming_builder.h"
+#include "corpus/attr_names.h"
 #include "index/relation_decl.h"
 #include "core/build_info.h"
 #include "corpus/index_layout.h"
@@ -925,6 +926,23 @@ void StreamingBuilder::finalize() {
     // Sort attribute names for deterministic output
     std::vector<std::string> sorted_attrs(attr_order_.begin(), attr_order_.end());
     std::sort(sorted_attrs.begin(), sorted_attrs.end());
+
+    // a token attribute `x_y` beside a structure `x` hides that structure's attribute `y` in queries
+    {
+        std::unordered_set<std::string> structures(struct_set_);
+        if (!overlay_standoff_only_) structures.insert("s");
+        std::unordered_set<std::string> region_attrs;
+        for (const auto& key : sent_attr_keys_) region_attrs.insert("s_" + key);
+        for (const auto& [type, by_attr] : region_attr_values_)
+            for (const auto& [attr_name, values] : by_attr) region_attrs.insert(type + "_" + attr_name);
+        const auto colliding = colliding_token_attr_names(sorted_attrs, region_attrs);
+        if (!colliding.empty()) throw std::runtime_error(colliding_token_attr_message(colliding));
+        const auto ambiguous = ambiguous_token_attr_names(sorted_attrs, structures);
+        if (!ambiguous.empty()) {
+            if (!allow_ambiguous_names_) throw std::runtime_error(ambiguous_token_attr_message(ambiguous));
+            std::cerr << "Warning: " << ambiguous_token_attr_message(ambiguous) << " (allowed)\n";
+        }
+    }
 
     std::cerr << "Finalizing " << sorted_attrs.size() << " attributes, "
               << corpus_size_ << " tokens ...\n";

@@ -1803,15 +1803,14 @@ std::string normalize_query_attr_name(const Corpus& corpus, const std::string& a
     if (attr == "word" && !corpus.has_attr("word") && corpus.has_attr("form"))
         return "form";
 
-    // UD positional sub-key: feats/Feature — never fold slash to dot; map to materialized split
-    // column when present (feats#Feature preferred, feats_Feature legacy).
-    if (attr.size() > 6 && attr.compare(0, 6, "feats/") == 0) {
-        std::string feat = attr.substr(6);
-        if (!feat.empty() && feat.find('/') == std::string::npos && feat.find('.') == std::string::npos) {
-            std::string modern = std::string("feats#") + feat;
+    // feature-bundle sub-key: col/Key — never fold slash to dot; map to the materialized split column
+    // when present (col#Key preferred, feats_Key legacy for feats)
+    {
+        std::string column, key;
+        if (kv_subkey(corpus, attr, column, key) && key.find('.') == std::string::npos) {
+            std::string modern = column + "#" + key;
             if (corpus.has_attr(modern)) return modern;
-            std::string legacy = std::string("feats_") + feat;
-            if (corpus.has_attr(legacy)) return legacy;
+            if (column == "feats" && corpus.has_attr("feats_" + key)) return "feats_" + key;
             return attr;
         }
     }
@@ -1827,6 +1826,17 @@ std::string normalize_query_attr_name(const Corpus& corpus, const std::string& a
         else a += c;
     }
     return a;
+}
+
+bool QueryExecutor::kv_entry_test(std::string_view bundle, const std::string& key, const AttrCondition& ac) const {
+    const std::string val = feats_extract_value(bundle, key);
+    if (ac.neq_regex) return !leaf_regex_eval(val, ac);
+    switch (ac.op) {
+        case CompOp::EQ:    return val == ac.value;
+        case CompOp::NEQ:   return val != ac.value;
+        case CompOp::REGEX: return leaf_regex_eval(val, ac);
+        default:            return false;
+    }
 }
 
 bool QueryExecutor::leaf_regex_eval(std::string_view val, const AttrCondition& ac) const {
@@ -1851,17 +1861,23 @@ std::string QueryExecutor::normalize_attr(const std::string& attr) const {
 // When feats is stored as a single string like "Case=Nom|Number=Sing",
 // extract the value for a specific feature name.
 
-bool feats_is_subkey(const std::string& name, std::string& feat_name) {
-    if (name.size() > 6 && name.compare(0, 6, "feats/") == 0) {
-        feat_name = name.substr(6);
-        return !feat_name.empty() && feat_name.find('/') == std::string::npos;
-    }
-    return false;
+bool kv_bundle_column(const Corpus& corpus, const std::string& column) {
+    return corpus.has_attr(column) && (column == "feats" || corpus.is_kv_pipe(column));
 }
 
-bool corpus_has_ud_split_feats_column(const Corpus& corpus, const std::string& feat_name) {
-    return corpus.has_attr(std::string("feats#") + feat_name)
-        || corpus.has_attr(std::string("feats_") + feat_name);
+bool kv_subkey(const Corpus& corpus, const std::string& name, std::string& column, std::string& key) {
+    const auto slash = name.find('/');
+    if (slash == std::string::npos || slash == 0 || slash + 1 >= name.size()) return false;
+    if (name.find('/', slash + 1) != std::string::npos) return false;
+    std::string col = name.substr(0, slash);
+    if (!kv_bundle_column(corpus, col)) return false;
+    column = std::move(col);
+    key = name.substr(slash + 1);
+    return true;
+}
+
+bool kv_split_column_exists(const Corpus& corpus, const std::string& column, const std::string& key) {
+    return corpus.has_attr(column + "#" + key) || (column == "feats" && corpus.has_attr("feats_" + key));
 }
 
 std::string feats_extract_value(std::string_view feats,
@@ -1884,11 +1900,6 @@ std::string feats_extract_value(std::string_view feats,
     return "_";
 }
 
-static bool feats_entry_matches(std::string_view feats,
-                                const std::string& feat_name,
-                                const std::string& value) {
-    return feats_extract_value(feats, feat_name) == value;
-}
 
 // ── Condition compilation (#25): pre-resolve EQ values to LexiconIds ────
 //
@@ -1915,12 +1926,22 @@ void QueryExecutor::compile_conditions(const ConditionPtr& cond) const {
             if (name.find('-') != std::string::npos && name.find_first_of("/#.") == std::string::npos
                 && !corpus_.has_attr(name))
                 throw std::runtime_error("Unknown attribute '" + ac.attr + "'");
-            std::string feat_name;
+            // col/Key on a token attribute that is not a feature bundle: the declaration (kv_pipe) decides,
+            // so say so instead of a silent 0 hits
+            if (const auto sl = ac.attr.find('/'); sl != std::string::npos && sl > 0
+                    && ac.attr.find('/', sl + 1) == std::string::npos && !corpus_.has_attr(name)) {
+                const std::string col = ac.attr.substr(0, sl);
+                if (corpus_.has_attr(col) && !kv_bundle_column(corpus_, col))
+                    throw std::runtime_error("'" + ac.attr + "': the attribute '" + col +
+                                             "' is not a feature bundle (Key=Val|...); declare it kv_pipe in the index "
+                                             "to query " + col + "/Key");
+            }
+            std::string feat_name, kv_col;
             // A plain token attribute name (no struct_ prefix, feature or overlay syntax) that the corpus does
             // not have is a mistake (`[cat="NP"]` on a corpus without cat), not 0 hits; region attributes
             // (text_genre, contr_form) keep their fallbacks, as a corpus may lack the structure on purpose
             if (name.find_first_of("_/#.-") == std::string::npos && !corpus_.has_attr(name)
-                && !feats_is_subkey(name, feat_name))
+                && !kv_subkey(corpus_, name, kv_col, feat_name))
             {
                 // the usual other names of the part of speech (PML-TQ treebanks' `tag`, CWB's `pos`)
                 std::string hint;
@@ -1928,7 +1949,7 @@ void QueryExecutor::compile_conditions(const ConditionPtr& cond) const {
                 else if ((name == "upos" || name == "pos") && corpus_.has_attr("tag")) hint = "; did you mean tag?";
                 throw std::runtime_error("Unknown attribute '" + ac.attr + "' (this corpus has no such token attribute" + hint + ")");
             }
-            const bool plain = !feats_is_subkey(name, feat_name) && corpus_.has_attr(name)
+            const bool plain = !kv_subkey(corpus_, name, kv_col, feat_name) && corpus_.has_attr(name)
                                && !corpus_.is_multivalue(name);
             ac.plain_attr = plain ? static_cast<const void*>(&corpus_.attr(name)) : nullptr;
             ac.plain_attr_corpus = plain ? static_cast<const void*>(&corpus_) : nullptr;
@@ -1936,8 +1957,8 @@ void QueryExecutor::compile_conditions(const ConditionPtr& cond) const {
         if ((ac.op == CompOp::EQ || ac.op == CompOp::NEQ) && !ac.neq_regex
             && !ac.case_insensitive && !ac.diacritics_insensitive) {
             std::string name = normalize_attr(ac.attr);
-            std::string feat_name;
-            if (!feats_is_subkey(name, feat_name) && corpus_.has_attr(name)
+            std::string feat_name, kv_col;
+            if (!kv_subkey(corpus_, name, kv_col, feat_name) && corpus_.has_attr(name)
                 && corpus_.is_multivalue(name)) {
                 ac.resolved_mv_component_id =
                     corpus_.attr(name).mv_lookup(ac.value);
@@ -1946,8 +1967,8 @@ void QueryExecutor::compile_conditions(const ConditionPtr& cond) const {
         // (also `!= /re/`: the ids that match; the NEQ paths take the complement)
         if ((ac.op == CompOp::REGEX || ac.neq_regex) && !ac.id_set_resolved) {
             std::string name = normalize_attr(ac.attr);
-            std::string feat_name;
-            if (!feats_is_subkey(name, feat_name) && corpus_.has_attr(name)
+            std::string feat_name, kv_col;
+            if (!kv_subkey(corpus_, name, kv_col, feat_name) && corpus_.has_attr(name)
                 && !corpus_.is_multivalue(name)) {
                 // One lexicon scan per query; same matcher as check_leaf. A literal
                 // regex is a lookup, and a literal prefix narrows the scan to the
@@ -2049,8 +2070,8 @@ void QueryExecutor::compile_conditions(const ConditionPtr& cond) const {
         if ((ac.op == CompOp::EQ || ac.op == CompOp::NEQ) && !ac.neq_regex
             && (ac.case_insensitive || ac.diacritics_insensitive) && !ac.id_set_resolved) {
             std::string name = normalize_attr(ac.attr);
-            std::string feat_name;
-            if (!feats_is_subkey(name, feat_name) && corpus_.has_attr(name)
+            std::string feat_name, kv_col;
+            if (!kv_subkey(corpus_, name, kv_col, feat_name) && corpus_.has_attr(name)
                 && !corpus_.is_multivalue(name)) {
                 auto ids = fold_lookup_ids(name, ac.case_insensitive,
                                            ac.diacritics_insensitive, ac.value);
@@ -2063,8 +2084,8 @@ void QueryExecutor::compile_conditions(const ConditionPtr& cond) const {
         if (ac.op == CompOp::EQ && !ac.case_insensitive && !ac.diacritics_insensitive) {
             std::string name = normalize_attr(ac.attr);
             // Only resolve for positional attrs (not feats sub, not region attrs)
-            std::string feat_name;
-            if (!feats_is_subkey(name, feat_name) && corpus_.has_attr(name)
+            std::string feat_name, kv_col;
+            if (!kv_subkey(corpus_, name, kv_col, feat_name) && corpus_.has_attr(name)
                 && !corpus_.is_multivalue(name)) {
                 ac.resolved_id = corpus_.attr(name).lexicon().lookup(ac.value);
             }
@@ -2424,18 +2445,15 @@ size_t QueryExecutor::estimate_leaf(const AttrCondition& ac) const {
     }
 
     // Combined feats mode: scan the feats lexicon for matching entries
-    std::string feat_name;
-    if (feats_is_subkey(name, feat_name) && !corpus_.has_attr(name)
-        && corpus_.has_attr("feats")) {
-        const auto& pa = corpus_.attr("feats");
+    std::string feat_name, kv_col;
+    if (kv_subkey(corpus_, name, kv_col, feat_name) && !corpus_.has_attr(name)) {
+        const auto& pa = corpus_.attr(kv_col);
         size_t total = 0;
         LexiconId n = pa.lexicon().size();
         for (LexiconId id = 0; id < n; ++id) {
-            if (feats_entry_matches(pa.lexicon().get(id), feat_name, ac.value))
+            if (kv_entry_test(pa.lexicon().get(id), feat_name, ac))
                 total += pa.count_of_id(id);
         }
-        if (ac.op == CompOp::NEQ)
-            return static_cast<size_t>(corpus_.size()) - total;
         return total;
     }
 
@@ -2604,10 +2622,9 @@ std::optional<int64_t> QueryExecutor::nvals_cardinality_at(
         CorpusPos pos, const std::string& name_in) const {
     std::string name = normalize_attr(name_in);
 
-    std::string feat_name;
-    if (feats_is_subkey(name, feat_name) && !corpus_.has_attr(name)
-        && corpus_.has_attr("feats")) {
-        const auto& pa = corpus_.attr("feats");
+    std::string feat_name, kv_col;
+    if (kv_subkey(corpus_, name, kv_col, feat_name) && !corpus_.has_attr(name)) {
+        const auto& pa = corpus_.attr(kv_col);
         std::string_view feats_str = pa.value_at(pos);
         std::string feat_val = feats_extract_value(feats_str, feat_name);
         int64_t n = (feat_val.empty() || feat_val == "_") ? 0 : 1;
@@ -2697,19 +2714,10 @@ bool QueryExecutor::check_leaf(CorpusPos pos, const AttrCondition& ac) const {
     std::string name = normalize_attr(ac.attr);
 
     // Combined feats mode: feats/Number="Sing" → check within combined feats string
-    std::string feat_name;
-    if (feats_is_subkey(name, feat_name) && !corpus_.has_attr(name)
-        && corpus_.has_attr("feats")) {
-        const auto& pa = corpus_.attr("feats");
-        std::string_view feats_str = pa.value_at(pos);
-        std::string feat_val = feats_extract_value(feats_str, feat_name);
-        if (ac.neq_regex)
-            return !leaf_regex_eval(feat_val, ac);
-        switch (ac.op) {
-            case CompOp::EQ:  return feat_val == ac.value;
-            case CompOp::NEQ: return feat_val != ac.value;
-            default:          return false;
-        }
+    std::string feat_name, kv_col;
+    if (kv_subkey(corpus_, name, kv_col, feat_name) && !corpus_.has_attr(name)) {
+        const auto& pa = corpus_.attr(kv_col);
+        return kv_entry_test(pa.value_at(pos), feat_name, ac);
     }
 
     if (!corpus_.has_attr(name)) {
@@ -3083,9 +3091,8 @@ void QueryExecutor::for_each_seed_position_impl(const ConditionPtr& cond,
             return;
         }
         std::string name = normalize_attr(ac.attr);
-        std::string feat_name;
-        if (feats_is_subkey(name, feat_name) && !corpus_.has_attr(name)
-            && corpus_.has_attr("feats")) {
+        std::string feat_name, kv_col;
+        if (kv_subkey(corpus_, name, kv_col, feat_name) && !corpus_.has_attr(name)) {
             auto vec = resolve_leaf(ac);
             for (CorpusPos p : vec)
                 if (!f(p)) return;
@@ -3362,18 +3369,15 @@ std::vector<CorpusPos> QueryExecutor::resolve_leaf(
     }
 
     // Combined feats mode: scan feats lexicon, union matching position lists
-    std::string feat_name;
-    if (feats_is_subkey(name, feat_name) && !corpus_.has_attr(name)
-        && corpus_.has_attr("feats")) {
-        const auto& pa = corpus_.attr("feats");
+    std::string feat_name, kv_col;
+    if (kv_subkey(corpus_, name, kv_col, feat_name) && !corpus_.has_attr(name)) {
+        const auto& pa = corpus_.attr(kv_col);
         LexiconId n = pa.lexicon().size();
 
         std::vector<CorpusPos> result;
         for (LexiconId id = 0; id < n; ++id) {
-            bool match = feats_entry_matches(pa.lexicon().get(id),
-                                             feat_name, ac.value);
-            if ((ac.op == CompOp::EQ && match) ||
-                (ac.op == CompOp::NEQ && !match)) {
+            // one test per lexicon entry (bundle value), not per position
+            if (kv_entry_test(pa.lexicon().get(id), feat_name, ac)) {
                 auto positions = pa.positions_of_id(id);
                 result.insert(result.end(), positions.begin(), positions.end());
             }
@@ -4377,11 +4381,11 @@ bool build_aggregate_plan(const Corpus& corpus, const std::vector<std::string>& 
             }
         }
         std::string attr = normalize_query_attr_name(corpus, attr_spec);
-        std::string feat_name;
-        if (feats_is_subkey(attr, feat_name) && corpus.has_attr("feats")) {
-            if (!corpus_has_ud_split_feats_column(corpus, feat_name)) {
+        std::string feat_name, kv_col;
+        if (kv_subkey(corpus, attr, kv_col, feat_name)) {
+            if (!kv_split_column_exists(corpus, kv_col, feat_name)) {
                 col.kind = AggregateBucketData::Column::Kind::FeatsComposite;
-                col.pa = &corpus.attr("feats");
+                col.pa = &corpus.attr(kv_col);
                 col.feats_sub_key = feat_name;
                 out.columns.push_back(std::move(col));
                 continue;
@@ -5070,8 +5074,8 @@ MatchSet QueryExecutor::execute_impl(const TokenQuery& query,
             if (ac.op != CompOp::EQ && ac.op != CompOp::NEQ && ac.op != CompOp::REGEX)
                 return false;
             std::string name = normalize_attr(ac.attr);
-            std::string feat_name;
-            if (feats_is_subkey(name, feat_name)) return false;
+            std::string feat_name, kv_col;
+            if (kv_subkey(corpus_, name, kv_col, feat_name)) return false;
             if (corpus_.has_attr(name)) return !corpus_.is_multivalue(name);
             // token-level region attribute (`text_langcode="en"` inside [...])
             RegionAttrParts parts;
@@ -7619,8 +7623,8 @@ MatchSet QueryExecutor::execute_impl(const TokenQuery& query,
                                 || ac.diacritics_insensitive || ac.is_nvals || ac.id_set_resolved)
                                 return false;
                             attr = normalize_attr(ac.attr);
-                            std::string feat_name;
-                            if (feats_is_subkey(attr, feat_name) || !corpus_.has_attr(attr)
+                            std::string feat_name, kv_col;
+                            if (kv_subkey(corpus_, attr, kv_col, feat_name) || !corpus_.has_attr(attr)
                                 || corpus_.is_multivalue(attr))
                                 return false;
                             id = corpus_.attr(attr).lexicon().lookup(ac.value);
@@ -10876,7 +10880,8 @@ bool QueryExecutor::rewrite_within_having_mask(const TokenQuery& query, TokenQue
         if (ac.is_nvals) return false;
         if (ac.op != CompOp::EQ && ac.op != CompOp::NEQ && ac.op != CompOp::REGEX) return false;
         const std::string name = normalize_attr(ac.attr);
-        return corpus_.has_attr(name) || (name.rfind("feats", 0) == 0 && corpus_.has_attr("feats"));
+        std::string kv_col, kv_key;
+        return corpus_.has_attr(name) || kv_subkey(corpus_, name, kv_col, kv_key);
     };
     if (!resolvable(query.within_having)) return false;
     compile_conditions(query.within_having);
