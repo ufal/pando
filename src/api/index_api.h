@@ -66,6 +66,11 @@ public:
     /// Build even when a token attribute is named like a region attribute (`cw_feats` beside a structure
     /// `cw`); refused by finalize() otherwise. An exact clash with a region attribute is always refused.
     void set_allow_ambiguous_names(bool allow);
+    /// A numeric field (token attribute, or region attribute as `s_len`): its < <= > >= compare as numbers
+    /// when both sides are numbers. Call before finalize().
+    void declare_numeric(const std::string& name);
+    /// A feature-bundle column (`Key=Val|…`, as UD feats): queried as col/Key. Call before finalize().
+    void declare_kv_pipe(const std::string& name);
 
     // Declare a relation layer (relation_decl.h, as in corpus.info: "pointer,label=rel,scope=doc" for links given
     // edge by edge, "equivalence,attr=coref" for classes named by an attribute's values). Call before finalize().

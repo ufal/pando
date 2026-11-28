@@ -306,6 +306,7 @@ int main(int argc, char* argv[]) {
     std::optional<std::vector<std::string>> misc_keys;   // --misc-keys
     std::vector<std::string> multivalue;   // --multivalue a,b: declared multivalue (values joined by '|')
     bool allow_ambiguous_names = false;    // --allow-ambiguous-names: token attributes named like struct_attr
+    std::vector<std::string> numeric;      // --numeric a,b: numeric fields (token or region attributes)
     bool format_vertical = false;
     bool format_jsonl = false;
     bool overlay_index = false;
@@ -320,6 +321,11 @@ int main(int argc, char* argv[]) {
         std::string a = argv[i];
         if (a == "--split-feats") split_feats = true;
         else if (a == "--allow-ambiguous-names") allow_ambiguous_names = true;
+        else if ((a == "--numeric" && i + 1 < argc) || a.rfind("--numeric=", 0) == 0) {
+            std::istringstream ss(a == "--numeric" ? argv[++i] : a.substr(10));
+            for (std::string t; std::getline(ss, t, ',');)
+                if (!t.empty()) numeric.push_back(t);
+        }
         else if ((a == "--misc-keys" && i + 1 < argc) || a.rfind("--misc-keys=", 0) == 0) {
             std::string v = a == "--misc-keys" ? argv[++i] : a.substr(12);
             misc_keys.emplace();
@@ -373,6 +379,8 @@ int main(int argc, char* argv[]) {
                   << "  --multivalue A,B  Attributes whose values hold several values joined by '|' (a token\n"
                   << "                    attribute, or a region one as s_tuid): A=\"x|y\" matches \"x\" and \"y\";\n"
                   << "                    a.A = b.A when they share one (as TEITOK settings' multivalue)\n"
+                  << "  --numeric A,B     numeric fields (a token attribute, or a region one as s_len):\n"
+                  << "                    their < <= > >= compare as numbers when both sides are numbers\n"
                   << "  --allow-ambiguous-names  build even when a token attribute is named like a region\n"
                   << "                    attribute (cw_feats beside a structure cw); refused by default\n"
                   << "  --misc-keys none|K1,K2  MISC keys indexed as attributes of their own (default:\n"
@@ -479,6 +487,7 @@ int main(int argc, char* argv[]) {
         if (misc_keys) builder.set_misc_keys(*misc_keys);
         for (const auto& m : multivalue) builder.declare_multivalue(m);
         builder.builder().set_allow_ambiguous_names(allow_ambiguous_names);
+        for (const auto& n : numeric) builder.builder().declare_numeric(n);
 
         auto t0 = std::chrono::steady_clock::now();
         int64_t prev_tokens = 0;

@@ -1818,6 +1818,7 @@ void Parser::parse_global_filters(TokenQuery& tq) {
                 else if (name == "depth")        fc.func = GlobalFunctionType::DEPTH;
                 else if (name == "ndescendants") fc.func = GlobalFunctionType::NDESCENDANTS;
                 else if (name == "nvals")         fc.func = GlobalFunctionType::NVALS;
+                else if (name == "int")           fc.func = GlobalFunctionType::INT;
                 else if (name == "contains")      fc.func = GlobalFunctionType::CONTAINS;
                 else if (name == "rchild")        fc.func = GlobalFunctionType::RCHILD;
                 else if (name == "rcontains")      fc.func = GlobalFunctionType::RCONTAINS;

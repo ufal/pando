@@ -756,6 +756,7 @@ struct ResolvedRegionFilter {
     bool has_reverse = false;
     bool regex = false;        // CQL-REGION-PATTERN (GlobalRegionFilter::regex)
     bool regex_full = false;
+    bool numeric = false;      // the region attribute is declared numeric (query/numeric_compare.h)
     /// P4.14: precomputed restriction (GlobalRegionFilter::positions)
     std::shared_ptr<const std::vector<std::pair<int64_t, int64_t>>> positions;
     std::shared_ptr<const std::function<bool(int64_t)>> test;   // GlobalRegionFilter::test

@@ -34,6 +34,15 @@ This page collects the precise rules and details of pando-CQL. For a gentle intr
   3.1M word forms `[form=".*ung"]` takes about 20 ms, `[form="[A-Z].*"]` (no literal) about 150 ms on two
   cores. The set of lexicon entries a pattern matches is kept per corpus, so the page, the background
   total and later pages of the same query do not scan again.
+- **Comparing values: `<`, `<=`, `>`, `>=`.** Values compare as strings (byte order: `"100" < "50"`),
+  unless the field is declared **numeric** in the index (corpus.info `numeric=`, JSONL header
+  `"numeric": [...]`, `pando-index --numeric score,s_len`, TEITOK settings `numeric="1"`). On a numeric
+  field two numbers compare as numbers: `[s_len > 9]` finds 10 and 100, not 9. A value that is not a
+  number (`_`, an empty value, text) is still compared as a string, also on a numeric field. A number
+  is an optional sign, digits and an optional decimal part (`-3`, `2.5`, `007`); `1e3` and `1,5` are not.
+  `=` and `!=` stay exact string comparisons everywhere (as in CWB and Manatee). The same holds for
+  region attributes in brackets (`[s_len > 9]`), after `::` (`:: match.s_len > 9`) and in `within s
+  having [...]`. For a number comparison on any field, declared or not, use `int()` after `::`.
 
 ## Case and diacritics: `%c`, `%d`, `%cd`
 
@@ -295,6 +304,7 @@ Used after `::`, mostly with named tokens:
 | `nchildren`, `ndescendants`, `depth` | `nchildren(a) > 3` | dependency tree of token a (not regions) |
 | `tcnt`, `gaps`, `contains`, `rchild`, `rcontains` | `tcnt(np) > 5` | regions and subtrees, see above |
 | `nvals` | `nvals(a.wsd) > 1` | number of values of a multivalue attribute |
+| `int` | `int(a.len) > 9`, `int(match.text_year) >= 2000` | the value as a whole number, as CWB's `int()` (decimals cut off); a value that is not a number fails the comparison |
 
 Date functions accept `name.attr`, `match.attr` or a region attribute directly (`text_date`); they
 also work as `count` / `group` / `freq` / `tabulate` fields, where `precision(text_date)` gives how

@@ -1014,6 +1014,13 @@ std::string to_info_json(const Corpus& corpus, std::string_view operation,
         out << jstr(kvp[i]);
     }
     out << "],\n";
+    out << "    \"numeric\": [";
+    const auto& nums = corpus.numeric_attrs();
+    for (size_t i = 0; i < nums.size(); ++i) {
+        if (i > 0) out << ", ";
+        out << jstr(nums[i]);
+    }
+    out << "],\n";
     out << "    \"pando\": {" << build_json_fields() << "},\n";
     out << "    \"index\": {" << index_status_json_fields(corpus) << "}";
     if (!extra_result_fields.empty()) out << ",\n    " << extra_result_fields;

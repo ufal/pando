@@ -46,6 +46,14 @@ void PandoIndexBuilder::declare_zerowidth(const std::string& structure) {
     builder_.declare_zerowidth(structure);
 }
 
+void PandoIndexBuilder::declare_numeric(const std::string& name) {
+    builder_.declare_numeric(name);
+}
+
+void PandoIndexBuilder::declare_kv_pipe(const std::string& name) {
+    builder_.declare_kv_pipe(name);
+}
+
 void PandoIndexBuilder::set_allow_ambiguous_names(bool allow) {
     builder_.set_allow_ambiguous_names(allow);
 }

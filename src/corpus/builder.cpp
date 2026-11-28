@@ -1292,6 +1292,8 @@ void CorpusBuilder::read_jsonl(const std::string& path, CorpusPos* overlay_expec
                         "' cannot be both multivalue and kv_pipe.");
             builder_.declare_kv_pipe(s);
         }
+        // numeric fields: token attributes or region attributes (s_len); checked at finalize
+        for (const auto& s : json_get_string_array(ln, "numeric")) builder_.declare_numeric(s);
 
         // REQ-TOKEN-GROUPS: TEITOK-style standoff — region type does not get .rgn rows.
         {

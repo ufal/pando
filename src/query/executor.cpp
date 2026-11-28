@@ -1,3 +1,4 @@
+#include "query/numeric_compare.h"
 #include "query/executor.h"
 #include "subcorpus/position_set.h"
 #include "corpus/equivalence_classes.h"
@@ -51,11 +52,11 @@ static std::optional<DatePart> global_date_part(GlobalFunctionType f) {
 
 
 static bool compare_value_maybe_mv(CompOp op, std::string_view stored,
-                                   const std::string& query_value, bool is_multivalue_attr);
+                                   const std::string& query_value, bool is_multivalue_attr, bool numeric = false);
 /// CQL-REGION-PATTERN: does a stored region value satisfy a region filter? Patterns
 /// (regex = true) as on token attributes; otherwise compare_value_maybe_mv.
 static bool region_filter_value_ok(CompOp op, const std::string& value, bool regex, bool regex_full,
-                                   std::string_view stored, bool is_multivalue_attr);
+                                   std::string_view stored, bool is_multivalue_attr, bool numeric = false);
 
 namespace {
 
@@ -792,7 +793,8 @@ static bool regions_for_comparison(const Corpus& corpus, const StructuralAttr& s
         size_t n = 0;
         if (!sa.regions_for_value(rkey, v, r, n)) return false;
         covered += n;
-        if (region_filter_value_ok(gf.op, gf.value, gf.regex, gf.regex_full, v, is_mv))
+        if (region_filter_value_ok(gf.op, gf.value, gf.regex, gf.regex_full, v, is_mv,
+                                   corpus.is_numeric(struct_name + "_" + rkey)))
             out.insert(out.end(), r, r + n);
     }
     if (covered != sa.region_count()) return false;   // regions without a value
@@ -1141,6 +1143,7 @@ static void append_func_call_token_args(const GlobalFuncCall& fc, std::vector<st
         case GlobalFunctionType::EARLIEST:
         case GlobalFunctionType::LATEST:
         case GlobalFunctionType::NVALS:
+        case GlobalFunctionType::INT:
             if (!fc.args.empty()) {
                 auto dot = fc.args[0].find('.');
                 if (dot != std::string::npos && dot > 0) out->push_back(fc.args[0].substr(0, dot));
@@ -1224,6 +1227,18 @@ static void validate_global_func_filter_token_labels(const GlobalFunctionFilter&
                     throw std::runtime_error(
                             "Global filter (:: ...): unknown name '" + prefix + "' in date function");
                 }
+            }
+            return;
+        }
+        if (fc.func == GlobalFunctionType::INT) {
+            if (fc.args.size() != 1)
+                throw std::runtime_error("int(...) takes one attribute, e.g. int(a.len) or int(match.text_year)");
+            const std::string& spec = fc.args[0];
+            const auto dot = spec.find('.');
+            if (dot != std::string::npos && dot > 0) {
+                const std::string prefix = spec.substr(0, dot);
+                if (prefix != "match" && !token_labels.count(prefix) && !region_labels.count(prefix))
+                    throw std::runtime_error("Global filter (:: ...): unknown name '" + prefix + "' in int(...)");
             }
             return;
         }
@@ -1936,6 +1951,25 @@ void QueryExecutor::compile_conditions(const ConditionPtr& cond) const {
                                              "' is not a feature bundle (Key=Val|...); declare it kv_pipe in the index "
                                              "to query " + col + "/Key");
             }
+            // < <= > >= on a field declared numeric: as numbers when both sides are numbers (numeric_compare.h);
+            // on a token attribute the lexicon entries that satisfy it are found once, as for a regex
+            if (is_ordering_op(ac.op) && !ac.numeric && corpus_.is_numeric(name)) {
+                ac.numeric = true;
+                if (corpus_.has_attr(name) && !corpus_.is_multivalue(name) && !ac.id_set_resolved) {
+                    const auto& pa = corpus_.attr(name);
+                    std::vector<int32_t> ids;
+                    int64_t total = 0;
+                    const LexiconId n = pa.lexicon().size();
+                    for (LexiconId id = 0; id < n; ++id)
+                        if (ordered_compare(pa.lexicon().get(id), ac.op, ac.value, true)) {
+                            ids.push_back(static_cast<int32_t>(id));
+                            total += static_cast<int64_t>(pa.count_of_id(id));
+                        }
+                    ac.id_set = std::move(ids);
+                    ac.id_set_resolved = true;
+                    ac.id_set_total = total;
+                }
+            }
             std::string feat_name, kv_col;
             // A plain token attribute name (no struct_ prefix, feature or overlay syntax) that the corpus does
             // not have is a mistake (`[cat="NP"]` on a corpus without cat), not 0 hits; region attributes
@@ -2482,7 +2516,7 @@ size_t QueryExecutor::estimate_leaf(const AttrCondition& ac) const {
     const auto& pa = corpus_.attr(name);
 
     if (ac.id_set_resolved && ac.id_set_total >= 0
-        && (ac.op == CompOp::REGEX
+        && (ac.op == CompOp::REGEX || ac.numeric
             || ((ac.case_insensitive || ac.diacritics_insensitive) && ac.op == CompOp::EQ)))
         return static_cast<size_t>(ac.id_set_total);
 
@@ -2761,16 +2795,16 @@ bool QueryExecutor::check_leaf(CorpusPos pos, const AttrCondition& ac) const {
                                     break;
                                 }
                                 case CompOp::LT:
-                                    if (val < ac.value) { any_match = true; return false; }
+                                    if (ordered_compare(val, CompOp::LT, ac.value, ac.numeric)) { any_match = true; return false; }
                                     break;
                                 case CompOp::GT:
-                                    if (val > ac.value) { any_match = true; return false; }
+                                    if (ordered_compare(val, CompOp::GT, ac.value, ac.numeric)) { any_match = true; return false; }
                                     break;
                                 case CompOp::LTE:
-                                    if (val <= ac.value) { any_match = true; return false; }
+                                    if (ordered_compare(val, CompOp::LTE, ac.value, ac.numeric)) { any_match = true; return false; }
                                     break;
                                 case CompOp::GTE:
-                                    if (val >= ac.value) { any_match = true; return false; }
+                                    if (ordered_compare(val, CompOp::GTE, ac.value, ac.numeric)) { any_match = true; return false; }
                                     break;
                                 case CompOp::IN:
                                     break;  // handled at top of check_leaf
@@ -2792,10 +2826,10 @@ bool QueryExecutor::check_leaf(CorpusPos pos, const AttrCondition& ac) const {
                                 return !multivalue_eq(val, ac.value);
                             case CompOp::REGEX:
                                 return leaf_regex_eval(val, ac);
-                            case CompOp::LT:    return val < ac.value;
-                            case CompOp::GT:    return val > ac.value;
-                            case CompOp::LTE:   return val <= ac.value;
-                            case CompOp::GTE:   return val >= ac.value;
+                            case CompOp::LT:    return ordered_compare(val, CompOp::LT, ac.value, ac.numeric);
+                            case CompOp::GT:    return ordered_compare(val, CompOp::GT, ac.value, ac.numeric);
+                            case CompOp::LTE:   return ordered_compare(val, CompOp::LTE, ac.value, ac.numeric);
+                            case CompOp::GTE:   return ordered_compare(val, CompOp::GTE, ac.value, ac.numeric);
                             case CompOp::IN:    return false;  // handled at top of check_leaf
                         }
                     }
@@ -2865,10 +2899,10 @@ bool QueryExecutor::check_leaf(CorpusPos pos, const AttrCondition& ac) const {
         case CompOp::NEQ:   return !multivalue_eq(val, ac.value);
         case CompOp::REGEX:
             return leaf_regex_eval(val, ac);
-        case CompOp::LT:    return val < ac.value;
-        case CompOp::GT:    return val > ac.value;
-        case CompOp::LTE:   return val <= ac.value;
-        case CompOp::GTE:   return val >= ac.value;
+        case CompOp::LT:    return ordered_compare(val, CompOp::LT, ac.value, ac.numeric);
+        case CompOp::GT:    return ordered_compare(val, CompOp::GT, ac.value, ac.numeric);
+        case CompOp::LTE:   return ordered_compare(val, CompOp::LTE, ac.value, ac.numeric);
+        case CompOp::GTE:   return ordered_compare(val, CompOp::GTE, ac.value, ac.numeric);
         case CompOp::IN:    return false;  // handled at top of check_leaf
     }
     return false;
@@ -3463,6 +3497,10 @@ std::vector<CorpusPos> QueryExecutor::resolve_leaf(
         return out;
     }
 
+    // a numeric field's < <= > >= (compile_conditions): the satisfying lexicon entries' postings
+    if (ac.numeric && ac.id_set_resolved)
+        return union_id_postings(pa, ac.id_set, corpus_.size(), *this, &ac);
+
     // Fold-aware EQ resolution (fold index file, else in-memory fold map)
     if ((ac.case_insensitive || ac.diacritics_insensitive) && ac.op == CompOp::EQ) {
         const std::vector<LexiconId> ids = ac.id_set_resolved
@@ -3565,7 +3603,8 @@ static bool compare_value(CompOp op, const std::string& a, const std::string& b)
 static bool compare_value_maybe_mv(CompOp op,
                                    std::string_view stored,
                                    const std::string& query_value,
-                                   bool is_multivalue_attr) {
+                                   bool is_multivalue_attr, bool numeric) {
+    if (is_ordering_op(op)) return ordered_compare(stored, op, query_value, numeric);
     const bool treat_as_mv = is_multivalue_attr || stored.find('|') != std::string_view::npos;
     if (op == CompOp::EQ && treat_as_mv)
         return multivalue_eq(stored, query_value);
@@ -3575,8 +3614,8 @@ static bool compare_value_maybe_mv(CompOp op,
 }
 
 static bool region_filter_value_ok(CompOp op, const std::string& value, bool regex, bool regex_full,
-                                   std::string_view stored, bool is_multivalue_attr) {
-    if (!regex) return compare_value_maybe_mv(op, stored, value, is_multivalue_attr);
+                                   std::string_view stored, bool is_multivalue_attr, bool numeric) {
+    if (!regex) return compare_value_maybe_mv(op, stored, value, is_multivalue_attr, numeric);
     // compiled once per pattern (filters are evaluated per region / per hit)
     static std::mutex mu;
     static std::unordered_map<std::string, std::unique_ptr<Regex>> cache;
@@ -3651,6 +3690,7 @@ std::vector<ResolvedRegionFilter> QueryExecutor::resolve_region_filters(
         rf.test = gf.test;
         rf.regex = gf.regex;
         rf.regex_full = gf.regex_full;
+        rf.numeric = is_ordering_op(gf.op) && corpus_.is_numeric(gf.region_attr);
         if (rf.positions || rf.test) {
             out.push_back(std::move(rf));
             continue;
@@ -3913,7 +3953,7 @@ bool QueryExecutor::try_fast_aggregate(
                 for (size_t r = 0; r < nr; ++r)
                     if (!fc.ok[r])
                         fc.ok[r] = region_filter_value_ok(rf.op, rf.value, rf.regex, rf.regex_full,
-                                                          rf.sa->region_value(rf.attr_name, r), fc.is_mv);
+                                                          rf.sa->region_value(rf.attr_name, r), fc.is_mv, rf.numeric);
             }
         }
         filter_cursors.push_back(std::move(fc));
@@ -4172,7 +4212,7 @@ bool QueryExecutor::try_fast_aggregate(
             }
             std::string_view rval = rf.sa->region_value(rf.attr_name,
                                                          static_cast<size_t>(rgn));
-            if (!region_filter_value_ok(rf.op, rf.value, rf.regex, rf.regex_full, rval, is_mv)) return false;
+            if (!region_filter_value_ok(rf.op, rf.value, rf.regex, rf.regex_full, rval, is_mv, rf.numeric)) return false;
         }
         return true;
     };
@@ -10119,6 +10159,14 @@ void QueryExecutor::apply_global_filters(const TokenQuery& query, const NameInde
                     if (m.named_regions.count(fc.args[0])) return {true, 0};   // a region is contiguous
                     return {false, 0};
                 }
+                case GlobalFunctionType::INT: {
+                    // the value as a whole number (CWB int()); not a number: no value
+                    if (fc.args.size() != 1) return {false, 0};
+                    auto val = resolve_date_spec(fc.args[0]);
+                    long double x = 0;
+                    if (!val || !parse_plain_number(*val, x)) return {false, 0};
+                    return {true, static_cast<int64_t>(x)};
+                }
                 case GlobalFunctionType::LAT:
                 case GlobalFunctionType::LON:
                 case GlobalFunctionType::GEODIST:
@@ -10425,6 +10473,7 @@ bool QueryExecutor::match_passes_inline_region_filters(const Match& m, const Tok
         }
         const std::string composite = struct_name + "_" + *rkey;
         const bool is_mv = corpus_.is_multivalue(composite);
+        const bool numeric = is_ordering_op(gf.op) && corpus_.is_numeric(composite);
         // nested / overlapping structures: a position may be in several regions, and the filter
         // is on all of them, as on a multivalue value (`:: phrase_cat="NP"`: inside ANY NP, as the
         // region masks of the fast paths; `!=`: inside none); a named region stays that one region
@@ -10438,7 +10487,7 @@ bool QueryExecutor::match_passes_inline_region_filters(const Match& m, const Tok
             sa.for_each_region_at(pos, [&](size_t i) {
                 seen = true;
                 const bool ok = region_filter_value_ok(gf.op, gf.value, gf.regex, gf.regex_full,
-                                                       sa.region_value(*rkey, i), is_mv);
+                                                       sa.region_value(*rkey, i), is_mv, numeric);
                 any = any || ok;
                 all = all && ok;
                 return gf.op == CompOp::NEQ ? all : !any;
@@ -10460,7 +10509,7 @@ bool QueryExecutor::match_passes_inline_region_filters(const Match& m, const Tok
                 continue;
         }
         std::string_view rval = sa.region_value(*rkey, static_cast<size_t>(rgn));
-        if (!region_filter_value_ok(gf.op, gf.value, gf.regex, gf.regex_full, rval, is_mv)) return false;
+        if (!region_filter_value_ok(gf.op, gf.value, gf.regex, gf.regex_full, rval, is_mv, numeric)) return false;
     }
     return true;
 }

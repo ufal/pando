@@ -1,3 +1,4 @@
+#include "query/numeric_compare.h"
 #include "query/executor.h"
 #include "query/executor_aggregate_internal.h"
 
@@ -236,10 +237,9 @@ bool QueryExecutor::try_fast_aggregate(
             switch (rf.op) {
                 case CompOp::EQ:  if (rval_s != rf.value) return false; break;
                 case CompOp::NEQ: if (rval_s == rf.value) return false; break;
-                case CompOp::LT:  if (!(rval_s < rf.value)) return false; break;
-                case CompOp::GT:  if (!(rval_s > rf.value)) return false; break;
-                case CompOp::LTE: if (!(rval_s <= rf.value)) return false; break;
-                case CompOp::GTE: if (!(rval_s >= rf.value)) return false; break;
+                case CompOp::LT: case CompOp::GT: case CompOp::LTE: case CompOp::GTE:
+                    if (!ordered_compare(rval_s, rf.op, rf.value, rf.numeric)) return false;
+                    break;
                 default: return false;
             }
         }

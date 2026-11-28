@@ -104,6 +104,10 @@ struct AttrCondition {
     /// matching ids into id_set, so the NEQ + id-set paths negate it.
     bool neq_regex = false;
 
+    /// Set by compile_conditions: an ordering comparison (< <= > >=) on a field declared numeric
+    /// (query/numeric_compare.h: as numbers when both sides are numbers, else as strings).
+    bool numeric = false;
+
     /// Set by compile_conditions when the leaf reads a plain positional attribute
     /// (not multivalue, not a feats sub-key): that attribute (a `const
     /// PositionalAttr*`) and the corpus it belongs to, so check_leaf skips the
@@ -344,6 +348,9 @@ enum class GlobalFunctionType {
     DEPTH,
     NDESCENDANTS,
     NVALS,
+    /// int(a.attr): the value as a whole number, as CWB's int() (decimals cut off: int("2.7") = 2);
+    /// a value that is not a number (core/numeric_value.h) fails the comparison
+    INT,
     /// :: tcnt(label) — token count for a named region anchor or dep_subtree binding
     TCNT,
     GAPS,      // gaps(x): breaks in x's token positions (0 = contiguous; dep_subtree > 0 = non-projective)

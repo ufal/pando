@@ -92,6 +92,8 @@ public:
 
     /// Positional attrs whose values use `|` between Key=Val pairs (UD `feats`), not MV alternates.
     void declare_kv_pipe(const std::string& s) { declared_kv_pipe_.insert(s); }
+    /// A numeric field (token attribute, or region attribute as `s_len`): written as `numeric=` in corpus.info.
+    void declare_numeric(const std::string& s) { declared_numeric_.insert(s); }
 
     /// REQ-TOKEN-GROUPS / TEITOK standoff: `struct_name` region events in JSONL are **not**
     /// indexed as StructuralAttr intervals; they assign multivalued `membership_attr` on tokens
@@ -235,6 +237,7 @@ private:
     std::unordered_set<std::string> declared_zerowidth_;
     std::unordered_set<std::string> declared_multivalue_;
     std::unordered_set<std::string> declared_kv_pipe_;
+    std::unordered_set<std::string> declared_numeric_;
 
     // REQ-TOKEN-GROUPS: struct type → positional multivalue column (e.g. err → err_gid).
     std::unordered_set<std::string> token_group_struct_;

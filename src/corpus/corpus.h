@@ -34,6 +34,10 @@ struct CorpusInfo {
     // Positional attrs whose `|` separates Key=Val pairs (UD feats-style), not MV alternates.
     std::vector<std::string> kv_pipe_attrs;          // e.g. "feats"
 
+    // Attributes declared numeric (token attributes, region attributes as s_len): their <, <=, >, >=
+    // compare as numbers when both sides are numbers (core/numeric_value.h), else as strings.
+    std::vector<std::string> numeric_attrs;          // e.g. "s_len","score"
+
     // REQ-TOKEN-GROUPS: structural names routed to standoff (no .rgn index).
     std::vector<std::string> token_group_structs;
 
@@ -120,6 +124,10 @@ public:
     // Key=Val pipe fields (UD-style `feats`; `|` joins pairs, not MV senses)
     bool is_kv_pipe(const std::string& name) const;
     const std::vector<std::string>& kv_pipe_attrs() const { return info_.kv_pipe_attrs; }
+
+    // Numeric fields (`numeric=`): ordering comparisons as numbers when both sides are numbers
+    bool is_numeric(const std::string& name) const;
+    const std::vector<std::string>& numeric_attrs() const { return info_.numeric_attrs; }
 
     // Relation layers (relation_decl.h): all of them, or one by name (nullptr when the index has none of that name)
     const std::vector<RelationDecl>& relations() const { return info_.relations; }

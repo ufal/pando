@@ -935,6 +935,14 @@ void StreamingBuilder::finalize() {
         for (const auto& key : sent_attr_keys_) region_attrs.insert("s_" + key);
         for (const auto& [type, by_attr] : region_attr_values_)
             for (const auto& [attr_name, values] : by_attr) region_attrs.insert(type + "_" + attr_name);
+        // numeric fields: a token or region attribute of the index, not multivalue or a feature bundle
+        for (const auto& n : declared_numeric_) {
+            if (declared_multivalue_.count(n) || declared_kv_pipe_.count(n))
+                throw std::runtime_error("'" + n + "' cannot be numeric and " +
+                                         (declared_multivalue_.count(n) ? "multivalue" : "kv_pipe") + " at once");
+            if (!attrs_.count(n) && !region_attrs.count(n))
+                std::cerr << "Warning: '" << n << "' is declared numeric but is no attribute of this index\n";
+        }
         const auto colliding = colliding_token_attr_names(sorted_attrs, region_attrs);
         if (!colliding.empty()) throw std::runtime_error(colliding_token_attr_message(colliding));
         const auto ambiguous = ambiguous_token_attr_names(sorted_attrs, structures);
@@ -1175,6 +1183,13 @@ void StreamingBuilder::finalize() {
                 if (i > 0) info << ",";
                 info << mv_list[i];
             }
+            info << "\n";
+        }
+        if (!declared_numeric_.empty()) {
+            std::vector<std::string> nums(declared_numeric_.begin(), declared_numeric_.end());
+            std::sort(nums.begin(), nums.end());
+            info << "numeric=";
+            for (size_t i = 0; i < nums.size(); ++i) info << (i ? "," : "") << nums[i];
             info << "\n";
         }
         if (!declared_kv_pipe_.empty()) {
