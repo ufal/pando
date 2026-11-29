@@ -77,6 +77,13 @@ struct AttrCondition {
     // forward set; when == UNKNOWN_LEX (-1), mv_lookup missed (unknown component).
     int32_t resolved_mv_component_id = -1;
 
+    // A regex (also `!= /re/`) or a `%c` / `%d` comparison on a multivalue attribute,
+    // pre-resolved (compile_conditions) to the sorted .mv.lex component ids that
+    // satisfy it: each component is matched on its own, never the joined "a|b" value.
+    // A token holds when any component is in the set (`!=`: none is).
+    std::vector<int32_t> mv_id_set;
+    bool mv_id_set_resolved = false;
+
     // P1.5 / P1.6: `%c` / `%d` EQ/NEQ and REGEX on a positional attr, pre-resolved
     // (compile_conditions) to the sorted lexicon ids that satisfy the value: folded
     // value == folded query, or regex match. check_leaf then tests id membership

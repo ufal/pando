@@ -1456,6 +1456,14 @@ private:
     const Regex& regex_for(const std::string& pattern) const;
     /// A REGEX / `!= /re/` leaf's pattern against one value.
     bool leaf_regex_eval(std::string_view val, const AttrCondition& ac) const;
+    /// A multivalue leaf matched per component (regex, `!= /re/`, `%c` / `%d` =, !=)?
+    static bool mv_component_leaf(const AttrCondition& ac);
+    /// Does one component satisfy the leaf's value (regex match, or folded equality)?
+    bool mv_component_test(std::string_view component, const AttrCondition& ac) const;
+    /// The sorted .mv.lex ids of the components that satisfy the leaf's value.
+    std::vector<int32_t> mv_matching_ids(const PositionalAttr& pa, const AttrCondition& ac) const;
+    /// Does any component of the token at pos satisfy the leaf's value (before a `!=` negation)?
+    bool mv_any_component(const PositionalAttr& pa, CorpusPos pos, const AttrCondition& ac) const;
     /// A `col/Key` leaf (=, !=, regex, != regex) on one feature bundle `Key=Val|…`; a missing key reads as "_".
     bool kv_entry_test(std::string_view bundle, const std::string& key, const AttrCondition& ac) const;
     /// P7.4: when `c` reads only `pa` (AND / OR of plain leaves on it; null = every

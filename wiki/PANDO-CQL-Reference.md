@@ -24,7 +24,7 @@ This page collects the precise rules and details of pando-CQL. For a gentle intr
   structural conditions; write `not child [...]`, `not next [...]`.
 - **Regex engine.** With RE2 (the recommended build) the syntax is RE2's, a Perl/PCRE subset as in CWB
   and Manatee: `.` matches one character, including non-ASCII ones (`"h.t"` finds *hát*), `(?i)` makes a
-  pattern case-insensitive (`[lemma="(?i)praha"]`; for a plain word `%c` is faster), classes like `\d`,
+  pattern case-insensitive (`[lemma="(?i)praha"]`, also written `"…"%c`; for a plain word `%c` is faster), classes like `\d`,
   `\w`, `[[:upper:]]` work. Backreferences and lookaround, which RE2 lacks, fall back to std::regex
   (ECMAScript). A build without RE2 uses std::regex throughout, where `.` matches one *byte* of UTF-8.
 - **How a regex is evaluated.** A regex on an attribute is matched once per query against the
@@ -49,7 +49,8 @@ This page collects the precise rules and details of pando-CQL. For a gentle intr
 The flags work on literal comparisons and on UTF-8: `[form="řeka" %c]` finds *Řeka*, *řeka* and *ŘEKA*,
 `[form="zena" %cd]` also *Žena*. Folding covers Latin (including Central European letters), Greek and
 Cyrillic; as in Unicode decomposition, letters such as *ø*, *ł*, *æ* and *ß* have no accent to remove.
-For regular expressions use `(?i)` instead of `%c`. Indexes built before this folding (October 2026)
+After a regular expression `%c` makes it case-insensitive (`[lemma="prah.*"%c]` is `[lemma="(?i)prah.*"]`,
+as in CQP; pando 0.4.11 and older ignored it there); `%d` does not apply to a regular expression. Indexes built before this folding (October 2026)
 get their lookup files from `pando-index --upgrade`; until then `%c` / `%d` still work, more slowly.
 `sort … by attr %c|%d|%cd` uses the same folding.
 
@@ -190,7 +191,9 @@ overlapping. That changes how conditions are read:
 | --- | --- |
 | `genre="Book"` | *Book* is one of the values |
 | `genre!="Book"` | *Book* is not one of the values |
-| `genre=/B.+k/` | at least one value matches |
+| `genre=/B.+k/` | at least one value matches (each value on its own: a pattern never spans the `\|`) |
+| `genre="book"%c` | one of the values is *book* in any case (`%d` likewise) |
+| `genre!=/B.+k/`, `genre!="book"%c` | no value matches |
 | `a.genre = b.genre` | the value sets of a and b share a value |
 | `a.genre != b.genre` | they share no value |
 | `node_type="NP"` | the token is in some node region of type NP |

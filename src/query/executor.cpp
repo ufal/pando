@@ -1860,6 +1860,50 @@ bool QueryExecutor::leaf_regex_eval(std::string_view val, const AttrCondition& a
     return regex_eval_sv(val, regex_for(ac.value), ac.regex_full_match);
 }
 
+bool QueryExecutor::mv_component_leaf(const AttrCondition& ac) {
+    return ac.op == CompOp::REGEX || ac.neq_regex
+        || ((ac.op == CompOp::EQ || ac.op == CompOp::NEQ) && (ac.case_insensitive || ac.diacritics_insensitive));
+}
+
+bool QueryExecutor::mv_component_test(std::string_view component, const AttrCondition& ac) const {
+    if (ac.op == CompOp::REGEX || ac.neq_regex) return leaf_regex_eval(component, ac);
+    if (ac.case_insensitive && ac.diacritics_insensitive)
+        return FoldMap::to_lower_no_accents(component) == FoldMap::to_lower_no_accents(ac.value);
+    if (ac.case_insensitive) return FoldMap::to_lower(component) == FoldMap::to_lower(ac.value);
+    return FoldMap::strip_accents(component) == FoldMap::strip_accents(ac.value);
+}
+
+std::vector<int32_t> QueryExecutor::mv_matching_ids(const PositionalAttr& pa, const AttrCondition& ac) const {
+    std::vector<int32_t> out;
+    const Lexicon& ml = pa.mv_lexicon();
+    const LexiconId n = ml.size();
+    for (LexiconId id = 0; id < n; ++id) {
+        if ((id & 0xFFF) == 0) check_cancelled();
+        if (mv_component_test(ml.get(id), ac)) out.push_back(static_cast<int32_t>(id));
+    }
+    return out;   // ascending
+}
+
+bool QueryExecutor::mv_any_component(const PositionalAttr& pa, CorpusPos pos, const AttrCondition& ac) const {
+    if (ac.mv_id_set_resolved && pa.has_mv_fwd()) {
+        bool any = false;
+        pa.for_each_mv_fwd_at(pos, [&](LexiconId id) {
+            any = std::binary_search(ac.mv_id_set.begin(), ac.mv_id_set.end(), static_cast<int32_t>(id));
+            return !any;
+        });
+        return any;
+    }
+    const std::string_view val = pa.value_at(pos);
+    size_t a = 0;
+    for (;;) {
+        const size_t b = val.find('|', a);
+        const std::string_view comp = val.substr(a, b == std::string_view::npos ? std::string_view::npos : b - a);
+        if (!comp.empty() && mv_component_test(comp, ac)) return true;
+        if (b == std::string_view::npos) return false;
+        a = b + 1;
+    }
+}
+
 const Regex& QueryExecutor::regex_for(const std::string& pattern) const {
     std::lock_guard<std::mutex> lock(regex_cache_mutex_);
     auto it = regex_cache_.find(pattern);
@@ -1996,6 +2040,16 @@ void QueryExecutor::compile_conditions(const ConditionPtr& cond) const {
                 && corpus_.is_multivalue(name)) {
                 ac.resolved_mv_component_id =
                     corpus_.attr(name).mv_lookup(ac.value);
+            }
+        }
+        // a regex / %c / %d on a multivalue attribute: the matching components
+        if (mv_component_leaf(ac) && !ac.mv_id_set_resolved) {
+            std::string name = normalize_attr(ac.attr);
+            std::string feat_name, kv_col;
+            if (!kv_subkey(corpus_, name, kv_col, feat_name) && corpus_.has_attr(name)
+                && corpus_.is_multivalue(name) && corpus_.attr(name).has_mv()) {
+                ac.mv_id_set = mv_matching_ids(corpus_.attr(name), ac);
+                ac.mv_id_set_resolved = true;
             }
         }
         // (also `!= /re/`: the ids that match; the NEQ paths take the complement)
@@ -2515,6 +2569,14 @@ size_t QueryExecutor::estimate_leaf(const AttrCondition& ac) const {
     }
     const auto& pa = corpus_.attr(name);
 
+    // a multivalue regex / %c / %d: at most the matching components' postings
+    if (ac.mv_id_set_resolved && corpus_.is_multivalue(name) && pa.has_mv()) {
+        size_t total = 0;
+        for (int32_t id : ac.mv_id_set) total += pa.mv_count_of_id(static_cast<LexiconId>(id));
+        total = std::min(total, static_cast<size_t>(corpus_.size()));
+        return (ac.op == CompOp::NEQ || ac.neq_regex) ? static_cast<size_t>(corpus_.size()) - total : total;
+    }
+
     if (ac.id_set_resolved && ac.id_set_total >= 0
         && (ac.op == CompOp::REGEX || ac.numeric
             || ((ac.case_insensitive || ac.diacritics_insensitive) && ac.op == CompOp::EQ)))
@@ -2839,6 +2901,12 @@ bool QueryExecutor::check_leaf(CorpusPos pos, const AttrCondition& ac) const {
         return false;
     }
     const auto& pa = corpus_.attr(name);
+
+    // a regex / %c / %d on a multivalue attribute: per component (`!=`: none matches)
+    if (corpus_.is_multivalue(name) && mv_component_leaf(ac)) {
+        const bool any = mv_any_component(pa, pos, ac);
+        return (ac.op == CompOp::NEQ || ac.neq_regex) ? !any : any;
+    }
 
     // Stage 1: multivalue EQ/NEQ via sorted .mv.fwd component ids (membership).
     if (corpus_.is_multivalue(name) && pa.has_mv() && pa.has_mv_fwd()
@@ -3473,20 +3541,30 @@ std::vector<CorpusPos> QueryExecutor::resolve_leaf(
     // "LOC|PER"), from the .mv.rev component index as the seed paths take it (RG-5f); `!=`: no
     // component equal. Without this the whole stored string was compared (partitioned
     // aggregations of `[tags="PER"]` lost the tokens with several components).
-    if (corpus_.is_multivalue(name) && pa.has_mv() && !ac.case_insensitive && !ac.diacritics_insensitive
-        && (ac.op == CompOp::EQ || ac.op == CompOp::NEQ) && !ac.id_set_resolved) {
+    // A regex / %c / %d matches each component on its own (the matching component ids'
+    // postings); `!=` and `!= /re/`: no component matches.
+    const bool mv_per_component = corpus_.is_multivalue(name) && pa.has_mv() && mv_component_leaf(ac);
+    if (mv_per_component
+        || (corpus_.is_multivalue(name) && pa.has_mv() && (ac.op == CompOp::EQ || ac.op == CompOp::NEQ)
+            && !ac.id_set_resolved)) {
         const CorpusPos lo = windowed() ? operand_window_.lo : 0;
         const CorpusPos hi = windowed() ? std::min(operand_window_.hi, corpus_.size()) : corpus_.size();
         std::vector<CorpusPos> in;
-        const LexiconId mv_id = pa.mv_lookup(ac.value);
-        if (mv_id != UNKNOWN_LEX)
+        auto add = [&](LexiconId mv_id) {
             pa.for_each_position_mv(mv_id, [&](CorpusPos p) {
                 if (p >= lo && p < hi) in.push_back(p);
                 return true;
             });
+        };
+        if (mv_per_component) {
+            const std::vector<int32_t> ids = ac.mv_id_set_resolved ? ac.mv_id_set : mv_matching_ids(pa, ac);
+            for (int32_t id : ids) add(static_cast<LexiconId>(id));
+        } else if (const LexiconId mv_id = pa.mv_lookup(ac.value); mv_id != UNKNOWN_LEX) {
+            add(mv_id);
+        }
         std::sort(in.begin(), in.end());
         in.erase(std::unique(in.begin(), in.end()), in.end());
-        if (ac.op == CompOp::EQ) return in;
+        if (ac.op == CompOp::EQ || ac.op == CompOp::REGEX) return in;
         std::vector<CorpusPos> out;
         out.reserve(static_cast<size_t>(hi - lo) - in.size());
         size_t j = 0;

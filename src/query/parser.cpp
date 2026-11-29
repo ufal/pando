@@ -1559,7 +1559,10 @@ ConditionPtr Parser::parse_primary_condition() {
         Token flag = lexer_.expect(TokType::IDENT);
         // %c, %d, or both in one flag (%cd, as in CQP)
         for (char f : flag.text) {
-            if (f == 'c') ac.case_insensitive = true;
+            // %c on a pattern makes it case-insensitive ((?i), as in CQP); on a literal it folds
+            if (f == 'c' && (ac.op == CompOp::REGEX || ac.neq_regex)) {
+                if (ac.value.rfind("(?i)", 0) != 0) ac.value = "(?i)" + ac.value;
+            } else if (f == 'c') ac.case_insensitive = true;
             else if (f == 'd') ac.diacritics_insensitive = true;
             else throw std::runtime_error("Unknown flag '%" + flag.text + "' (expected %c, %d or %cd) at position " +
                                           std::to_string(flag.pos));
