@@ -367,9 +367,13 @@ std::pair<MatchSet, double> run_single_query(const Corpus& corpus,
         // path keeps every pair, or with no total asked stops at the page's end.
         const size_t cap = opts.max_total;
         const size_t page_end = opts.limit == 0 ? 0 : opts.offset + opts.limit;
-        MatchSet ms = executor.execute_parallel(prog[0].query, prog[0].target_query, cap > 0 ? cap : page_end,
-                                                cap == 0 && (opts.total || page_end == 0));
-        if (opts.group_by_source && ms.plan_path == "class_join")   // rows need every pair of a source
+        // rows per source (group "source") need every partner of a row, and a row total that is not the page
+        // size: every pair, as `with?` (unless max_total caps them)
+        const bool all_pairs = opts.group_by_source && cap == 0;
+        MatchSet ms = executor.execute_parallel(prog[0].query, prog[0].target_query,
+                                                all_pairs ? 0 : (cap > 0 ? cap : page_end),
+                                                all_pairs || (cap == 0 && (opts.total || page_end == 0)));
+        if (opts.group_by_source && !all_pairs && ms.plan_path == "class_join")   // rows need every pair of a source
             ms = executor.execute_parallel(prog[0].query, prog[0].target_query, 0, true);
         const bool paged = cap == 0 && ms.plan_path == "class_join";
         if (!paged && cap == 0 && page_end > 0 && ms.parallel_matches.size() < ms.total_count)

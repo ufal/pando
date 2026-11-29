@@ -1371,6 +1371,60 @@ static bool alignment_attr_is_supported(const Corpus& corpus, const std::string&
     return static_cast<bool>(resolve_region_attr_key(sa, parts.struct_name, parts.attr_name));
 }
 
+// ── Region labels in `::` filters ──────────────────────────────────────────
+// A region label's attribute written without its structure's prefix (`b:<s> … :: a.s_tuid = b.tuid`) is the
+// region's own attribute `s_tuid`, as in tabulate and count by, not the token attribute at the region's first
+// position; a prefixed name stays (`b.s_tuid`, and `b.text_lang`: the text around b). A name that is none of
+// these is an error naming it, not 0 hits.
+using RegionLabelStructs = std::unordered_map<std::string, std::string>;   // label → structure
+
+static void collect_region_label_structs(const Corpus& corpus, const TokenQuery& q, RegionLabelStructs& out) {
+    for (const auto& t : q.tokens)
+        if (t.is_anchor() && !t.name.empty() && !corpus.is_token_group(t.anchor_region)
+            && corpus.has_structure(t.anchor_region))
+            out.emplace(t.name, t.anchor_region);
+}
+
+static bool is_prefixed_region_attr(const Corpus& corpus, const std::string& attr) {
+    RegionAttrParts parts;
+    return split_region_attr_name(attr, parts) && corpus.has_structure(parts.struct_name)
+        && resolve_region_attr_key(corpus.structure(parts.struct_name), parts.struct_name, parts.attr_name);
+}
+
+static std::string region_label_attr(const Corpus& corpus, const std::string& struct_name, const std::string& attr) {
+    if (is_prefixed_region_attr(corpus, attr)) return attr;
+    if (resolve_region_attr_key(corpus.structure(struct_name), struct_name, attr)) return struct_name + "_" + attr;
+    return attr;
+}
+
+// Rewrites the `::` filters of q that name a region label; true when something changed. Throws for a region
+// label's attribute that is neither its own, nor one of a structure (around it), nor a token attribute.
+static bool canon_region_label_filters(const Corpus& corpus, const RegionLabelStructs& labels, TokenQuery& q) {
+    if (labels.empty()) return false;
+    bool changed = false;
+    auto check = [&](const std::string& label, const std::string& attr) {
+        if (is_prefixed_region_attr(corpus, attr) || corpus.has_attr(attr)) return;
+        throw std::runtime_error(":: " + label + "." + attr + ": no attribute '" + attr + "' on <"
+                                 + labels.at(label) + "> " + label + " or a structure around it");
+    };
+    for (auto& af : q.global_alignment_filters)
+        for (auto [name, attr] : {std::pair{&af.name1, &af.attr1}, std::pair{&af.name2, &af.attr2}}) {
+            auto it = labels.find(*name);
+            if (it == labels.end()) continue;
+            std::string a = region_label_attr(corpus, it->second, *attr);
+            if (a != *attr) { *attr = std::move(a); changed = true; }
+        }
+    for (auto& gf : q.global_region_filters) {
+        if (gf.computed() || gf.anchor_name.empty()) continue;
+        auto it = labels.find(gf.anchor_name);
+        if (it == labels.end()) continue;
+        std::string a = region_label_attr(corpus, it->second, gf.region_attr);
+        check(gf.anchor_name, a);
+        if (a != gf.region_attr) { gf.region_attr = std::move(a); changed = true; }
+    }
+    return changed;
+}
+
 // `a.X = b.X` with X an attribute the corpus does not have: what to write instead (the alignment attributes it has)
 static std::string unknown_alignment_attr_message(const Corpus& corpus, const std::string& attr) {
     std::vector<std::string> have;
@@ -8661,6 +8715,17 @@ MatchSet QueryExecutor::execute(const TokenQuery& query,
     if (TokenQuery simple; simplify_bare_strings(corpus_, query, simple))
         return execute(simple, max_matches, count_total, max_total_cap, sample_size, random_seed, num_threads,
                        aggregate_by_fields, skip_name_validation);
+    // `:: b.id` on a region label b:<s>: the region's own s_id (canon_region_label_filters)
+    {
+        RegionLabelStructs labels;
+        collect_region_label_structs(corpus_, query, labels);
+        if (!labels.empty()) {
+            TokenQuery canon = query;
+            if (canon_region_label_filters(corpus_, labels, canon))
+                return execute(canon, max_matches, count_total, max_total_cap, sample_size, random_seed, num_threads,
+                               aggregate_by_fields, skip_name_validation);
+        }
+    }
     // relation layers: `>:head` is the basic tree; another layer goes through the generic expansion
     // (for_each_related with the layer, executor_layers.cpp), which every dependency fast path leaves to it
     // a background count of an aligned query: an estimate from a sample first (sampled_total)
@@ -9462,6 +9527,19 @@ MatchSet QueryExecutor::execute_parallel_core(const TokenQuery& source_query,
         const bool b = simplify_bare_strings(corpus_, target_query, t2);
         if (a || b)
             return execute_parallel_core(a ? s2 : source_query, b ? t2 : target_query, max_matches, count_total, all_sources);
+    }
+    // `:: a.s_tuid = b.tuid` with b:<s>: the region's own s_tuid (canon_region_label_filters); the filters of
+    // either side may name the labels of both
+    {
+        RegionLabelStructs labels;
+        collect_region_label_structs(corpus_, source_query, labels);
+        collect_region_label_structs(corpus_, target_query, labels);
+        if (!labels.empty()) {
+            TokenQuery s2 = source_query, t2 = target_query;
+            const bool a = canon_region_label_filters(corpus_, labels, s2);
+            const bool b = canon_region_label_filters(corpus_, labels, t2);
+            if (a || b) return execute_parallel_core(s2, t2, max_matches, count_total, all_sources);
+        }
     }
     validate_query_name_bindings(source_query, &target_query);
     validate_query_name_bindings(target_query, &source_query);
@@ -10542,13 +10620,20 @@ bool QueryExecutor::match_passes_inline_region_filters(const Match& m, const Tok
         const auto& sa = *sa_ptr;
 
         int64_t rgn = -1;
+        // a named region of another structure (`b:<s> … :: b.text_lang = "x"`): the region of struct_name around
+        // its first position, as for a token
+        CorpusPos anchor_pos = NO_HEAD;
         if (!gf.anchor_name.empty()) {
             auto nr = m.named_regions.find(gf.anchor_name);
             if (nr != m.named_regions.end()) {
-                if (nr->second.struct_name != struct_name) return false;
-                rgn = static_cast<int64_t>(nr->second.region_idx);
+                if (nr->second.struct_name == struct_name) rgn = static_cast<int64_t>(nr->second.region_idx);
+                else if (auto span = named_region_span(corpus_, m, gf.anchor_name)) anchor_pos = span->start;
+                else return false;
+            } else {
+                anchor_pos = resolve_name(m, name_map, gf.anchor_name);
             }
         }
+        const CorpusPos filter_pos = anchor_pos != NO_HEAD ? anchor_pos : m.first_pos();
         const std::string composite = struct_name + "_" + *rkey;
         const bool is_mv = corpus_.is_multivalue(composite);
         const bool numeric = is_ordering_op(gf.op) && corpus_.is_numeric(composite);
@@ -10556,11 +10641,7 @@ bool QueryExecutor::match_passes_inline_region_filters(const Match& m, const Tok
         // is on all of them, as on a multivalue value (`:: phrase_cat="NP"`: inside ANY NP, as the
         // region masks of the fast paths; `!=`: inside none); a named region stays that one region
         if (rgn < 0 && (corpus_.is_nested(struct_name) || corpus_.is_overlapping(struct_name))) {
-            CorpusPos pos = m.first_pos();
-            if (!gf.anchor_name.empty()) {
-                CorpusPos ap = resolve_name(m, name_map, gf.anchor_name);
-                if (ap != NO_HEAD) pos = ap;
-            }
+            const CorpusPos pos = filter_pos;
             bool seen = false, any = false, all = true;
             sa.for_each_region_at(pos, [&](size_t i) {
                 seen = true;
@@ -10574,12 +10655,7 @@ bool QueryExecutor::match_passes_inline_region_filters(const Match& m, const Tok
             continue;
         }
         if (rgn < 0) {
-            CorpusPos pos = m.first_pos();
-            if (!gf.anchor_name.empty()) {
-                CorpusPos ap = resolve_name(m, name_map, gf.anchor_name);
-                if (ap != NO_HEAD) pos = ap;
-            }
-            rgn = sa.find_region(pos);
+            rgn = sa.find_region(filter_pos);
             if (rgn < 0) return false;
         }
         if (gf.op == CompOp::EQ && !gf.regex && sa.has_region_value_reverse(*rkey) && !is_mv) {

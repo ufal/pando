@@ -156,6 +156,12 @@ When selecting for aligned sentences only, we do not want to select any token. T
 a:[form="property"] with b:<s text_lang="Dutch"> :: a.s_tuid = b.s_tuid
 ```
 
+The attributes of a region label `b:<s>` may be written with or without the structure's prefix: `b.tuid` is the
+region's own `s_tuid` (not the token attribute `tuid` of its first token), the same as `b.s_tuid`. The attribute
+of a structure around it is read as for a token: `b.text_lang` is the language of the text the sentence is in, so
+`:: a.s_tuid = b.tuid & b.text_lang = "Dutch"` keeps the Dutch partners when the sentences themselves have no
+language attribute. A name that is none of these (`b.lang`, `b.tuidd`) is an error, not 0 hits.
+
 `with` never pairs a unit with itself: a target token that is the source match's own token, or a target region
 (`b:<s …>`) that contains the source match, is left out. So the query above lists the Dutch sentences aligned with
 the hit's sentence, not that sentence itself, and `a:[…] with b:[…] :: a.s_tuid = b.s_tuid` gives the same pairs

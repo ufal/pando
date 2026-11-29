@@ -444,6 +444,10 @@ if(BUILD_TESTING)
     add_test(NAME token_group_sentences
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/token_group_sentences_test.py
                 --pando-index $<TARGET_FILE:pando-index> --server $<TARGET_FILE:pando-server>)
+    # `b:<s> … :: a.s_tuid = b.tuid` / `b.text_lang`: a region label's attributes; rows per source without a total
+    add_test(NAME region_label_attrs
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/region_label_attrs_test.py
+                --pando-index $<TARGET_FILE:pando-index> --server $<TARGET_FILE:pando-server>)
     add_test(NAME parallel_tabulate
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/parallel_tabulate_test.py
                 --pando-index $<TARGET_FILE:pando-index> --server $<TARGET_FILE:pando-server>)

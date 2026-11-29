@@ -363,7 +363,8 @@ left out. A group without members (`"spans": []` in the JSONL, `"at": N` the pos
 
 A region of more than 5000 tokens is cut (`"xml_truncated": true`). `tabulate` over aligned pairs reads
 the fields of both sides (`tabulate a.id, a.s_tuid, b.id, b.text_id`); a region attribute may be written with
-or without its structure's prefix (`a.s_tuid` / `a.tuid`, `a.s_id` / `a.id`).
+or without its structure's prefix (`a.s_tuid` / `a.tuid`, `a.s_id` / `a.id`), here as in the `::` conditions of a
+region label (`b:<s> … :: a.s_tuid = b.tuid & b.text_lang = "Czech"`: `b.text_lang` is the text around b).
 
 ### A page of aligned lines (`with?`, `"group": "source"`, value lists)
 
@@ -375,7 +376,8 @@ or without its structure's prefix (`a.s_tuid` / `a.tuid`, `a.s_id` / `a.id`).
   paired ones only.
 - **`"group": "source"` (`/query`):** one row per source hit, `{row_index, partner_count, source, partners: […]}`; `offset` /
   `limit` count rows (so a page of 30 is 30 lines, however many partners they have), `page.total` = rows,
-  `total_pairs` = pairs, `total_sources`; the total is exact. With `with?` a source without partners is a row with
+  `total_pairs` = pairs, `total_sources`; the total is exact, with or without `"total": true` (a page needs every
+  partner of its rows, so the whole result is computed; `max_total` caps the pairs). With `with?` a source without partners is a row with
   `partners: []`. The partners of a row are in corpus order, `region_xml` and `region_xml_tag` apply to every hit.
 
 One call for a page, e.g. lines 30–59 of an English text with its Dutch and Czech partners, the lines nothing is
