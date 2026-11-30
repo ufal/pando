@@ -335,6 +335,12 @@ struct GlobalAlignmentFilter {
     std::string name2, attr2;
     /// EQ (`:: a.x = b.x`, also the alignment joins) or NEQ (`:: a.x != b.x`: checked per hit only, no join)
     CompOp op = CompOp::EQ;
+    /// Set once per query by QueryExecutor::execute: attr1 / attr2 normalised, and whether the corpus has both.
+    /// apply_global_filters runs per hit and otherwise redoes this for every hit. Anything that changes attr1 /
+    /// attr2 afterwards clears names_resolved.
+    bool names_resolved = false;
+    bool names_supported = false;
+    std::string norm1, norm2;
 };
 
 // :: distance(a, b) < 5, :: f(a.lemma) >= 100, :: depth(a) > depth(b), :: contains(s, np) = 1

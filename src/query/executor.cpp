@@ -1412,7 +1412,7 @@ static bool canon_region_label_filters(const Corpus& corpus, const RegionLabelSt
             auto it = labels.find(*name);
             if (it == labels.end()) continue;
             std::string a = region_label_attr(corpus, it->second, *attr);
-            if (a != *attr) { *attr = std::move(a); changed = true; }
+            if (a != *attr) { *attr = std::move(a); af.names_resolved = false; changed = true; }
         }
     for (auto& gf : q.global_region_filters) {
         if (gf.computed() || gf.anchor_name.empty()) continue;
@@ -8715,14 +8715,26 @@ MatchSet QueryExecutor::execute(const TokenQuery& query,
     if (TokenQuery simple; simplify_bare_strings(corpus_, query, simple))
         return execute(simple, max_matches, count_total, max_total_cap, sample_size, random_seed, num_threads,
                        aggregate_by_fields, skip_name_validation);
-    // `:: b.id` on a region label b:<s>: the region's own s_id (canon_region_label_filters)
+    // `:: b.id` on a region label b:<s>: the region's own s_id (canon_region_label_filters); then the names of
+    // the `::` attribute comparisons, normalised and looked up once instead of per hit (apply_global_filters)
     {
         RegionLabelStructs labels;
         collect_region_label_structs(corpus_, query, labels);
-        if (!labels.empty()) {
-            TokenQuery canon = query;
-            if (canon_region_label_filters(corpus_, labels, canon))
-                return execute(canon, max_matches, count_total, max_total_cap, sample_size, random_seed, num_threads,
+        const bool unresolved = std::any_of(query.global_alignment_filters.begin(), query.global_alignment_filters.end(),
+                                            [](const GlobalAlignmentFilter& af) { return !af.names_resolved; });
+        if (!labels.empty() || unresolved) {
+            TokenQuery prepared = query;
+            bool changed = canon_region_label_filters(corpus_, labels, prepared);
+            for (auto& af : prepared.global_alignment_filters) {
+                if (af.names_resolved) continue;
+                af.norm1 = normalize_attr(af.attr1);
+                af.norm2 = normalize_attr(af.attr2);
+                af.names_supported = alignment_attr_is_supported(corpus_, af.norm1)
+                    && alignment_attr_is_supported(corpus_, af.norm2);
+                af.names_resolved = changed = true;
+            }
+            if (changed)
+                return execute(prepared, max_matches, count_total, max_total_cap, sample_size, random_seed, num_threads,
                                aggregate_by_fields, skip_name_validation);
         }
     }
@@ -9566,6 +9578,7 @@ MatchSet QueryExecutor::execute_parallel_core(const TokenQuery& source_query,
                 && !tgt_labels.count(af.name2)) {
                 std::swap(af.name1, af.name2);
                 std::swap(af.attr1, af.attr2);
+                std::swap(af.norm1, af.norm2);
             }
     }
 
@@ -10073,10 +10086,15 @@ void QueryExecutor::apply_global_filters(const TokenQuery& query, const NameInde
 
         // Alignment filters: :: a.attr = b.attr
         for (const auto& af : query.global_alignment_filters) {
-            std::string an1 = normalize_attr(af.attr1);
-            std::string an2 = normalize_attr(af.attr2);
-            if (!alignment_attr_is_supported(corpus_, an1)
-                || !alignment_attr_is_supported(corpus_, an2))
+            std::string an1_own, an2_own;
+            if (!af.names_resolved) {
+                an1_own = normalize_attr(af.attr1);
+                an2_own = normalize_attr(af.attr2);
+            }
+            const std::string& an1 = af.names_resolved ? af.norm1 : an1_own;
+            const std::string& an2 = af.names_resolved ? af.norm2 : an2_own;
+            if (af.names_resolved ? !af.names_supported
+                                  : !alignment_attr_is_supported(corpus_, an1) || !alignment_attr_is_supported(corpus_, an2))
                 { pass = false; break; }
             auto v1 = resolve_alignment_operand_value(corpus_, m, name_map, af.name1, an1);
             auto v2 = resolve_alignment_operand_value(corpus_, m, name_map, af.name2, an2);
