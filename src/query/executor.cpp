@@ -1397,6 +1397,24 @@ static std::string region_label_attr(const Corpus& corpus, const std::string& st
     return attr;
 }
 
+// `:: match.form = "x"`: a token attribute of the hit's first token. Tested per hit like `within … having`
+// (gf.test), which every fast path already leaves to the per-hit filter. True when something changed.
+static bool canon_match_token_attr_filters(const Corpus& corpus, TokenQuery& q) {
+    bool changed = false;
+    for (auto& gf : q.global_region_filters) {
+        if (gf.computed() || !gf.anchor_name.empty() || !corpus.has_attr(gf.region_attr)) continue;
+        gf.test = std::make_shared<const std::function<bool(int64_t)>>(
+            [&corpus, f = gf](int64_t pos) {
+                return region_filter_value_ok(f.op, f.value, f.regex, f.regex_full,
+                                              corpus.attr(f.region_attr).value_at(pos),
+                                              corpus.is_multivalue(f.region_attr),
+                                              is_ordering_op(f.op) && corpus.is_numeric(f.region_attr));
+            });
+        changed = true;
+    }
+    return changed;
+}
+
 // Rewrites the `::` filters of q that name a region label; true when something changed. Throws for a region
 // label's attribute that is neither its own, nor one of a structure (around it), nor a token attribute.
 static bool canon_region_label_filters(const Corpus& corpus, const RegionLabelStructs& labels, TokenQuery& q) {
@@ -8722,9 +8740,14 @@ MatchSet QueryExecutor::execute(const TokenQuery& query,
         collect_region_label_structs(corpus_, query, labels);
         const bool unresolved = std::any_of(query.global_alignment_filters.begin(), query.global_alignment_filters.end(),
                                             [](const GlobalAlignmentFilter& af) { return !af.names_resolved; });
-        if (!labels.empty() || unresolved) {
+        const bool match_attr = std::any_of(query.global_region_filters.begin(), query.global_region_filters.end(),
+                                            [&](const GlobalRegionFilter& gf) {
+                                                return !gf.computed() && gf.anchor_name.empty() && corpus_.has_attr(gf.region_attr);
+                                            });
+        if (!labels.empty() || unresolved || match_attr) {
             TokenQuery prepared = query;
             bool changed = canon_region_label_filters(corpus_, labels, prepared);
+            changed = canon_match_token_attr_filters(corpus_, prepared) || changed;
             for (auto& af : prepared.global_alignment_filters) {
                 if (af.names_resolved) continue;
                 af.norm1 = normalize_attr(af.attr1);
