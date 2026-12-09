@@ -9,6 +9,7 @@
 #include "index/dependency_index.h"
 #include "index/fold_index.h"
 #include "index/head_attr.h"
+#include "index/index_optional.h"
 #include "index/index_publish.h"
 #include "index/structural_attr.h"
 
@@ -425,23 +426,25 @@ int upgrade_index(const std::string& dir, bool quiet, const std::string& dep_pai
         }
     }
     try {
-        // `--head-attrs none` is remembered (an empty head_attrs= line in corpus.info):
-        // later upgrades with the default (auto) leave the corpus without them
-        bool opted_out = false;
-        {
-            std::ifstream in(dir + "/corpus.info");
-            for (std::string line; std::getline(in, line);)
-                if (line == "head_attrs=") opted_out = true;
-        }
-        if (head_attrs == "none" && !opted_out) {
-            Corpus probe;
-            probe.open(dir);
-            if (probe.head_attr_names().empty()) {
-                std::ofstream out(dir + "/corpus.info", std::ios::app);
-                out << "head_attrs=\n";
-            }
-        }
-        if (head_attrs != "none" && !head_attrs.empty() && !(head_attrs == "auto" && opted_out)) {
+        // The optional parts: "none" removes the files and is remembered (an empty `<key>=` line in
+        // corpus.info), so later upgrades with the default leave them off; an explicit list switches
+        // a part on again (index_optional.h). Done before the corpus is opened.
+        std::string eff_dep_pairs = dep_pairs, eff_bitmaps = bitmaps, eff_dcoll = dcoll_attrs;
+        auto choose = [&](OptionalPart part, std::string& value, bool is_default) {
+            RemovedFiles rm;
+            const bool build = optional_part_apply(dir, part, value, is_default, &rm);
+            if (!build) value = "none";
+            if (rm.files && !quiet)
+                std::cerr << "Removed " << rm.files << " " << optional_part_label(part) << " files ("
+                          << (rm.bytes >> 20) << " MB)\n";
+            return build;
+        };
+        choose(OptionalPart::Bitmaps, eff_bitmaps, bitmaps == kDefaultBitmaps);
+        choose(OptionalPart::DepPairs, eff_dep_pairs, dep_pairs == kDefaultDepPairs);
+        choose(OptionalPart::DcollTotals, eff_dcoll, dcoll_attrs == kDefaultDcollAttrs);
+        std::string eff_head = head_attrs;
+        const bool build_heads = choose(OptionalPart::HeadAttrs, eff_head, head_attrs == kDefaultHeadAttrs);
+        if (head_attrs != "none" && !head_attrs.empty() && build_heads) {
             // before the corpus is opened for folds / bitmaps / packed postings,
             // which then cover the head attributes too
             Corpus src;
@@ -495,7 +498,7 @@ int upgrade_index(const std::string& dir, bool quiet, const std::string& dep_pai
             }
         }
         if (!quiet) std::cerr << "Fold indexes up to date (" << secs() << " s)\n";
-        if (upgrade_bitmaps(corpus, bitmaps, quiet, secs) != 0) return 1;
+        if (upgrade_bitmaps(corpus, eff_bitmaps, quiet, secs) != 0) return 1;
         if (upgrade_packed(corpus, packed, drop_rev, quiet, secs) != 0) return 1;
         if (upgrade_packed_dat(corpus, packed_dat, drop_dat, quiet, secs) != 0) return 1;
         // P5.6: head attributes keep only packed postings (verified; their plain
@@ -507,18 +510,18 @@ int upgrade_index(const std::string& dir, bool quiet, const std::string& dep_pai
         }
         if (!quiet && !corpus.has_deps())
             std::cerr << "No dependency index: no dep.head_rel / edge postings\n";
-        if (corpus.has_deps() && corpus.deps().head_rel_data() && dep_pairs != "none") {
+        if (corpus.has_deps() && corpus.deps().head_rel_data() && eff_dep_pairs != "none") {
             size_t from = 0;
-            while (from <= dep_pairs.size()) {
-                size_t to = dep_pairs.find(',', from);
-                if (to == std::string::npos) to = dep_pairs.size();
-                const std::string item = dep_pairs.substr(from, to - from);
+            while (from <= eff_dep_pairs.size()) {
+                size_t to = eff_dep_pairs.find(',', from);
+                if (to == std::string::npos) to = eff_dep_pairs.size();
+                const std::string item = eff_dep_pairs.substr(from, to - from);
                 from = to + 1;
                 if (item.empty()) continue;
                 const size_t colon = item.find(':');
                 const std::string h = item.substr(0, colon);
                 const std::string c = colon == std::string::npos ? h : item.substr(colon + 1);
-                const bool explicit_list = dep_pairs != kDefaultDepPairs;
+                const bool explicit_list = eff_dep_pairs != kDefaultDepPairs;
                 if (!corpus.has_attr(h) || !corpus.has_attr(c)) {
                     if (explicit_list) {
                         std::cerr << "Error: --dep-pairs " << item << ": unknown attribute\n";
@@ -545,14 +548,14 @@ int upgrade_index(const std::string& dir, bool quiet, const std::string& dep_pai
             }
         }
         // the totals dcoll scores compare with, per attribute (all in one pass over the corpus)
-        if (corpus.has_deps() && dcoll_attrs != "none" && !dcoll_attrs.empty()) {
-            const bool is_auto = dcoll_attrs == "auto";
+        if (corpus.has_deps() && eff_dcoll != "none" && !eff_dcoll.empty()) {
+            const bool is_auto = eff_dcoll == "auto";
             std::vector<std::string> names;
             if (is_auto) {
                 for (const char* a : kAutoDcollAttrs)
                     if (corpus.has_attr(a) && !corpus.is_multivalue(a)) names.push_back(a);
             } else {
-                names = split_list(dcoll_attrs);
+                names = split_list(eff_dcoll);
             }
             std::vector<std::string> todo;
             for (const auto& a : names) {

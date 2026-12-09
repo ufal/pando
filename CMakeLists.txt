@@ -174,6 +174,7 @@ add_library(pando_core STATIC
     src/index/packed_dat.cpp
     src/index/index_publish.cpp
     src/index/index_upgrade.cpp
+    src/index/index_optional.cpp
     src/index/head_attr.cpp
     src/index/dcoll_totals_file.cpp
     src/index/positional_attr.cpp
@@ -408,6 +409,11 @@ if(BUILD_TESTING)
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/relation_decl_test.py
                 --pando $<TARGET_FILE:pando> --pando-index $<TARGET_FILE:pando-index>
                 --conllu ${CMAKE_CURRENT_SOURCE_DIR}/test/data/sample.conllu)
+        # Optional index parts (index_optional.*): --lean, build-time part options, --upgrade removing / keeping off
+        add_test(NAME lean_index
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/lean_index_test.py
+                --pando $<TARGET_FILE:pando> --pando-index $<TARGET_FILE:pando-index>
+                --conllu ${CMAKE_CURRENT_SOURCE_DIR}/test/data/deps_sample.conllu)
         # `:: match.<token attribute> op value` (MATCH-ATTR-FILTER): the same hits as the condition inside the token
         add_test(NAME match_token_attr
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/match_token_attr_test.py

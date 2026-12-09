@@ -10,6 +10,7 @@
 #include "corpus/corpus.h"
 #include "core/build_info.h"
 #include "index/index_publish.h"
+#include "index/index_optional.h"
 #include "index/index_upgrade.h"
 #include <chrono>
 #include <cstdio>
@@ -240,6 +241,8 @@ int main(int argc, char* argv[]) {
         bool drop_dat = false;
         std::string dcoll_attrs = pando::kDefaultDcollAttrs;
         bool publish = false;
+        bool lean = false;   // --lean: none of the optional parts (index_optional.h)
+        bool given_pairs = false, given_bitmaps = false, given_heads = false, given_dcoll = false;   // named on the command line
         int keep = 3;
         for (int i = 3; i < argc; ++i) {
             const std::string a = argv[i];
@@ -249,24 +252,38 @@ int main(int argc, char* argv[]) {
             if (a == "--packed-rev") { packed = "auto"; continue; }
             if (a.rfind("--packed-rev=", 0) == 0) { packed = a.substr(13); continue; }
             if (a == "--drop-rev") { drop_rev = true; continue; }
-            if (a == "--head-attrs" && i + 1 < argc) { head_attrs = argv[++i]; continue; }
+            if (a == "--head-attrs" && i + 1 < argc) { head_attrs = argv[++i]; given_heads = true; continue; }
+            if (a == "--lean") { lean = true; continue; }
             if (a == "--compact-deps") { compact_deps = true; continue; }
             if (a == "--packed-dat" && i + 1 < argc && argv[i + 1][0] != '-') { packed_dat = argv[++i]; continue; }
             if (a == "--packed-dat") { packed_dat = "auto"; continue; }
             if (a.rfind("--packed-dat=", 0) == 0) { packed_dat = a.substr(13); continue; }
             if (a == "--drop-dat") { drop_dat = true; continue; }
-            if (a.rfind("--head-attrs=", 0) == 0) { head_attrs = a.substr(13); continue; }
-            if (a == "--dcoll-attrs" && i + 1 < argc) { dcoll_attrs = argv[++i]; continue; }
-            if (a.rfind("--dcoll-attrs=", 0) == 0) { dcoll_attrs = a.substr(14); continue; }
-            if (a == "--dep-pairs" && i + 1 < argc) pairs = argv[++i];
-            else if (a.rfind("--dep-pairs=", 0) == 0) pairs = a.substr(12);
-            else if (a == "--bitmaps" && i + 1 < argc) bitmaps = argv[++i];
-            else if (a.rfind("--bitmaps=", 0) == 0) bitmaps = a.substr(10);
+            if (a.rfind("--head-attrs=", 0) == 0) { head_attrs = a.substr(13); given_heads = true; continue; }
+            if (a == "--dcoll-attrs" && i + 1 < argc) { dcoll_attrs = argv[++i]; given_dcoll = true; continue; }
+            if (a.rfind("--dcoll-attrs=", 0) == 0) { dcoll_attrs = a.substr(14); given_dcoll = true; continue; }
+            if (a == "--dep-pairs" && i + 1 < argc) { pairs = argv[++i]; given_pairs = true; }
+            else if (a.rfind("--dep-pairs=", 0) == 0) { pairs = a.substr(12); given_pairs = true; }
+            else if (a == "--bitmaps" && i + 1 < argc) { bitmaps = argv[++i]; given_bitmaps = true; }
+            else if (a.rfind("--bitmaps=", 0) == 0) { bitmaps = a.substr(10); given_bitmaps = true; }
             else {
                 std::cerr << "Error: unknown --upgrade option '" << a << "'\n";
                 return 1;
             }
         }
+        if (lean) {   // what was not named explicitly is switched off
+            if (!given_pairs) pairs = "none";
+            if (!given_bitmaps) bitmaps = "none";
+            if (!given_heads) head_attrs = "none";
+            if (!given_dcoll) dcoll_attrs = "none";
+        }
+        // a part named on the command line (not "none") is wanted, also when it was switched off before
+        auto reenable = [&](const std::string& dir) {
+            if (given_bitmaps && bitmaps != "none") pando::optional_part_record_on(dir, pando::OptionalPart::Bitmaps);
+            if (given_pairs && pairs != "none") pando::optional_part_record_on(dir, pando::OptionalPart::DepPairs);
+            if (given_heads && head_attrs != "none") pando::optional_part_record_on(dir, pando::OptionalPart::HeadAttrs);
+            if (given_dcoll && dcoll_attrs != "none") pando::optional_part_record_on(dir, pando::OptionalPart::DcollTotals);
+        };
         if (drop_rev && packed == "none") packed = "auto";
         if (drop_dat && packed_dat == "none") packed_dat = "auto";
         if (publish) {
@@ -290,6 +307,7 @@ int main(int argc, char* argv[]) {
                 std::cerr << "Error: " << pub.error() << "\n";
                 return 1;
             }
+            reenable(pub.building_dir());
             if (pando::upgrade_index(pub.building_dir(), false, pairs, bitmaps, packed, drop_rev, head_attrs, compact_deps,
                               packed_dat, drop_dat, dcoll_attrs) != 0 ||
                 pando::measure_declared_equivalences(pub.building_dir(), false) != 0)
@@ -297,6 +315,7 @@ int main(int argc, char* argv[]) {
             return report_publish(pub, keep);
         }
         if (refuse_published_in_place(argv[2], true)) return 1;
+        reenable(argv[2]);
         if (pando::upgrade_index(argv[2], false, pairs, bitmaps, packed, drop_rev, head_attrs, compact_deps,
                                  packed_dat, drop_dat, dcoll_attrs) != 0)
             return 1;
@@ -312,6 +331,11 @@ int main(int argc, char* argv[]) {
     bool overlay_index = false;
     std::string index_dir;
     std::string build_head_attrs = pando::kDefaultHeadAttrs;
+    std::string build_bitmaps = pando::kDefaultBitmaps;
+    std::string build_dep_pairs = pando::kDefaultDepPairs;
+    std::string build_dcoll_attrs = pando::kDefaultDcollAttrs;
+    bool build_lean = false;   // --lean: none of the optional parts (index_optional.h)
+    bool bgiven_pairs = false, bgiven_bitmaps = false, bgiven_heads = false, bgiven_dcoll = false;   // named explicitly
     std::string publish_root;
     int keep = 3;
 
@@ -347,8 +371,15 @@ int main(int argc, char* argv[]) {
             }
         }
         else if (a == "--overlay-index") overlay_index = true;
-        else if (a == "--head-attrs" && i + 1 < argc) build_head_attrs = argv[++i];
-        else if (a.rfind("--head-attrs=", 0) == 0) build_head_attrs = a.substr(13);
+        else if (a == "--head-attrs" && i + 1 < argc) { build_head_attrs = argv[++i]; bgiven_heads = true; }
+        else if (a.rfind("--head-attrs=", 0) == 0) { build_head_attrs = a.substr(13); bgiven_heads = true; }
+        else if (a == "--bitmaps" && i + 1 < argc) { build_bitmaps = argv[++i]; bgiven_bitmaps = true; }
+        else if (a.rfind("--bitmaps=", 0) == 0) { build_bitmaps = a.substr(10); bgiven_bitmaps = true; }
+        else if (a == "--dep-pairs" && i + 1 < argc) { build_dep_pairs = argv[++i]; bgiven_pairs = true; }
+        else if (a.rfind("--dep-pairs=", 0) == 0) { build_dep_pairs = a.substr(12); bgiven_pairs = true; }
+        else if (a == "--dcoll-attrs" && i + 1 < argc) { build_dcoll_attrs = argv[++i]; bgiven_dcoll = true; }
+        else if (a.rfind("--dcoll-attrs=", 0) == 0) { build_dcoll_attrs = a.substr(14); bgiven_dcoll = true; }
+        else if (a == "--lean") build_lean = true;
         else if (a == "--index-dir" && i + 1 < argc) index_dir = argv[++i];
         else if (a == "--publish" && i + 1 < argc) publish_root = argv[++i];
         else if (a == "--keep" && i + 1 < argc) keep = std::atoi(argv[++i]);
@@ -385,8 +416,15 @@ int main(int argc, char* argv[]) {
                   << "                    attribute (cw_feats beside a structure cw); refused by default\n"
                   << "  --misc-keys none|K1,K2  MISC keys indexed as attributes of their own (default:\n"
                   << "                    tuid,Translit,Vform,LTranslt,Root,CorrectForm,Gloss; none: no MISC)\n"
+                  << "  Optional parts: files that only make queries faster or serve dcoll, about a quarter of\n"
+                  << "  an index of a corpus with dependencies. Queries give the same answers without them.\n"
+                  << "  --lean            build none of them (what is not named below is switched off)\n"
                   << "  --head-attrs auto|none|A[,B...]  head attributes (default auto: upos, deprel,\n"
                   << "                    lemma when there are dependencies; see --upgrade)\n"
+                  << "  --bitmaps auto|none|A[,B...]  chunked bitmaps (default auto)\n"
+                  << "  --dep-pairs none|H:C[,H:C...]  edge postings (default upos:upos)\n"
+                  << "  --dcoll-attrs auto|none|A[,B...]  totals for dcoll scores (default auto)\n"
+                  << "                    (--upgrade takes the same options; `none` there removes the files)\n\n"
                   << "  --format vertical Read CWB-style vertical (one token/line, <s> </s>);\n"
                   << "                    optional <!-- positional-attributes: ... --> (Korp/Kielipankki)\n"
                   << "  --format jsonl    Read streaming JSONL events (tokens/regions)\n"
@@ -411,6 +449,7 @@ int main(int argc, char* argv[]) {
                   << "                    (dep.head_rel, <attr>.fold_*.perm for %c/%d,\n"
                   << "                    dep.pair.<H>.<C>.rev edge postings for [H=..] > [C=..],\n"
                   << "                    <attr>.bm bitmaps)\n"
+                  << "    --lean        remove all optional parts (and keep them off), see above\n"
                   << "    --dep-pairs H:C[,H:C...]  edge postings to build (default upos:upos;\n"
                   << "                    'none' to skip). Low-cardinality attributes only.\n"
                   << "    --bitmaps auto|none|A[,B...]  chunked bitmaps (<attr>.bm) for fast dense\n"
@@ -540,7 +579,14 @@ int main(int argc, char* argv[]) {
                   << static_cast<int>(total_tokens / total_secs / 1000) << " ktok/s avg)\n";
         std::cerr << "Finalizing...\n";
         builder.finalize();
-        if (pando::upgrade_index(output_dir, false, pando::kDefaultDepPairs, pando::kDefaultBitmaps, "none", false, build_head_attrs) != 0)
+        if (build_lean) {   // what was not named explicitly is switched off
+            if (!bgiven_pairs) build_dep_pairs = "none";
+            if (!bgiven_bitmaps) build_bitmaps = "none";
+            if (!bgiven_heads) build_head_attrs = "none";
+            if (!bgiven_dcoll) build_dcoll_attrs = "none";
+        }
+        if (pando::upgrade_index(output_dir, false, build_dep_pairs, build_bitmaps, "none", false, build_head_attrs, false,
+                                 "none", false, build_dcoll_attrs) != 0)
             return 1;
         if (pando::measure_declared_equivalences(output_dir, false) != 0) return 1;
         if (pub) return report_publish(*pub, keep);

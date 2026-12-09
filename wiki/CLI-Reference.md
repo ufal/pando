@@ -122,6 +122,24 @@ tags give regions as Manatee's `encodevert` makes them:
 Without the header line, columns are read as form, lemma, upos (or form, id, lemma, upos when the
 fourth column looks like a UD tag). Blank lines end a sentence outside `<s>` elements.
 
+**Optional index parts (small disks).** Four kinds of files only make queries faster or serve one
+command; without them every query gives the same answer. On a treebank they are about a quarter of the index
+(HDT, 3.5M tokens: 80 of 278 MB):
+
+| part | files | what it speeds up | options |
+| --- | --- | --- | --- |
+| bitmaps | `<attr>.bm`, `<struct>.bnd.bm` | very frequent tokens, `within` | `--bitmaps auto\|none\|A,B` |
+| head attributes | `head#<attr>.*` | `[X] > [Y]`, `parent [X]` | `--head-attrs auto\|none\|A,B` |
+| dcoll totals | `<attr>.dcoll` | the scores of `dcoll` (else counted at query time) | `--dcoll-attrs auto\|none\|A,B` |
+| edge postings | `dep.pair.<H>.<C>.rev` | `[upos=…] > [upos=…]` | `--dep-pairs none\|H:C,H:C` |
+
+`pando-index --lean <input> <dir>` builds none of them; options named beside it stay on
+(`--lean --bitmaps auto`). The same options work when an index is built and on `--upgrade`, where `none` (or
+`--lean`) **removes** the files and a later `--upgrade` leaves them off: it is recorded in `corpus.info` as an
+empty `bitmaps=`, `dep_pairs=`, `dcoll_attrs=` or `head_attrs=` line. Naming a part again (`--upgrade --bitmaps
+auto`) builds it and clears the line. For a smaller index also consider `--misc-keys none` (no MISC keys as
+attributes of their own) and `--drop-rev`.
+
 `pando-index --upgrade <corpus_dir>` adds the sidecar indexes the current build
 knows (fold, bitmap, dependency edge postings, …) to an existing corpus. Options
 for `--upgrade`:
@@ -135,8 +153,8 @@ for `--upgrade`:
   [Dependency queries](Dependency-Queries.md#head-attributes). Default `auto`:
   `upos`, `deprel` and `lemma` (those the corpus has) when it has a dependency
   index — also when an index is built (`pando-index --head-attrs none <input>
-  <dir>` to build without). `none` is remembered in `corpus.info`, so later
-  upgrades leave such a corpus without them until a list is given. Built before
+  <dir>` to build without). `none` removes them and is remembered in `corpus.info`,
+  so later upgrades leave such a corpus without them until a list is given. Built before
   folds, bitmaps and packed postings so these cover them too.
 - `--packed-dat [auto|none|A[,B...]]` — compact token ids (`<attr>.dat.pk`),
   about 60% of `.dat`, at a cost when many ids are read; see
