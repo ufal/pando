@@ -28,13 +28,12 @@ FetchContent_Declare(httplib
 )
 FetchContent_MakeAvailable(httplib)
 
-# Regex engine for attribute values. RE2 (libre2-dev / brew re2): UTF-8 aware
-# (`.` = one character), `(?i)`, 3-4x faster lexicon scans; patterns RE2 cannot
-# compile (backreferences, lookaround) still run on std::regex (core/regex_engine.h).
-#   ON (default): RE2 required — configure fails without it (regexes on std::regex are
-#   ~300x slower over a large lexicon: [form=".*ung"] 11.4 s instead of 33 ms on a
-#   38M-token corpus);  AUTO: RE2 when found, else std::regex with a warning;
-#   OFF: std::regex only (deliberately).
+# Regex engines for attribute values (core/regex_engine.h), both UTF-8 aware (`.` = one character):
+#   RE2 (libre2-dev / brew re2): linear time, 3-4x faster lexicon scans, `(?i)`; tried first.
+#   PCRE2 (libpcre2-dev / brew pcre2): always required; takes what RE2 cannot compile
+#   (backreferences, lookaround) and everything when RE2 is off.
+# PANDO_USE_RE2:  ON (default): RE2 required;  AUTO: RE2 when found, else PCRE2 only (a warning);
+#   OFF: PCRE2 only, deliberately (a quick local build).
 set(PANDO_USE_RE2 "ON" CACHE STRING "Regex engine: ON | AUTO | OFF")
 set_property(CACHE PANDO_USE_RE2 PROPERTY STRINGS ON AUTO OFF)
 
@@ -68,15 +67,17 @@ if(NOT _pando_re2_mode STREQUAL "OFF" AND NOT _pando_re2_mode STREQUAL "FALSE" A
     if(NOT PANDO_WITH_RE2 AND NOT _pando_re2_mode STREQUAL "AUTO")
         message(FATAL_ERROR "RE2 not found. Install it (brew install re2 on macOS, apt install libre2-dev "
                 "on Debian/Ubuntu, dnf install re2-devel on Fedora/RHEL) and configure again. Without RE2, "
-                "regex queries run on std::regex, ~300x slower over a large lexicon; to accept that, "
-                "configure with -DPANDO_USE_RE2=OFF (or AUTO).")
+                "regex queries run on PCRE2 alone; to accept that, configure with -DPANDO_USE_RE2=OFF (or AUTO).")
     endif()
     if(NOT PANDO_WITH_RE2)
-        message(WARNING "RE2 not found: regexes use std::regex (~300x slower over a large lexicon, byte-wise '.'). "
-                "Install libre2-dev / re2 for a production build.")
+        message(WARNING "RE2 not found: regexes run on PCRE2 alone. Install libre2-dev / re2 for a production build.")
     endif()
 endif()
-message(STATUS "pando regex engine: ${PANDO_WITH_RE2} (RE2; OFF = std::regex)  [PANDO_USE_RE2=${PANDO_USE_RE2}]")
+message(STATUS "pando regex engine: ${PANDO_WITH_RE2} (RE2; OFF = PCRE2 only)  [PANDO_USE_RE2=${PANDO_USE_RE2}]")
+
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(PCRE2 REQUIRED libpcre2-8)
+message(STATUS "pando PCRE2: ${PCRE2_VERSION}")
 
 if(PANDO_CWB_DIALECT)
     add_library(pando_cwb_dialect STATIC
@@ -229,6 +230,10 @@ if(PANDO_WITH_RE2)
 endif()
 
 add_executable(pando-index src/cli/index_main.cpp)
+target_include_directories(pando_core PUBLIC ${PCRE2_INCLUDE_DIRS})
+target_link_directories(pando_core PUBLIC ${PCRE2_LIBRARY_DIRS})
+target_link_libraries(pando_core PUBLIC ${PCRE2_LIBRARIES})
+
 target_link_libraries(pando-index PRIVATE pando_core)
 
 add_executable(pando-check src/cli/check_main.cpp)
@@ -330,6 +335,9 @@ if(BUILD_TESTING)
     add_test(NAME attr_names COMMAND attr_names_test)
     # numeric fields: number parsing and ordering comparisons (query/numeric_compare.h)
     add_executable(numeric_compare_test src/query/numeric_compare_test.cpp)
+    add_executable(regex_engine_test src/core/regex_engine_test.cpp)
+    target_link_libraries(regex_engine_test PRIVATE pando_core)
+    add_test(NAME regex_engine COMMAND regex_engine_test)
     target_include_directories(numeric_compare_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     add_test(NAME numeric_compare COMMAND numeric_compare_test)
     add_executable(mv_fwd_test src/index/mv_fwd_test.cpp)

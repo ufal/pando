@@ -25,8 +25,11 @@ This page collects the precise rules and details of pando-CQL. For a gentle intr
 - **Regex engine.** With RE2 (the recommended build) the syntax is RE2's, a Perl/PCRE subset as in CWB
   and Manatee: `.` matches one character, including non-ASCII ones (`"h.t"` finds *hát*), `(?i)` makes a
   pattern case-insensitive (`[lemma="(?i)praha"]`, also written `"…"%c`; for a plain word `%c` is faster), classes like `\d`,
-  `\w`, `[[:upper:]]` work. Backreferences and lookaround, which RE2 lacks, fall back to std::regex
-  (ECMAScript). A build without RE2 uses std::regex throughout, where `.` matches one *byte* of UTF-8.
+  `\w`, `[[:upper:]]` work. `\w`, `\d` and `\s` are ASCII only: for letters of any script write `\p{L}`
+  (`\p{Han}`, `\p{Cyrillic}`, … work too). Backreferences and lookaround, which RE2 lacks, run on
+  PCRE2 in UTF-8 mode with the same syntax and meaning: `[form="(.)\1"]` finds *走走* and *aa*. A
+  pattern that takes exponential time there (`(a+)+\1$`) is stopped with an error naming the value.
+  A build without RE2 runs every pattern on PCRE2; there is no byte-wise `std::regex` fallback.
 - **How a regex is evaluated.** A regex on an attribute is matched once per query against the
   attribute's lexicon (its distinct values), not per token. A literal prefix (`un.*`) narrows that to a
   range of the sorted lexicon; a literal the value must contain (`.*ung`, also with `%c` or `(?i)`) is

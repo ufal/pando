@@ -1,4 +1,5 @@
 #include "core/build_info.h"
+#include "core/regex_engine.h"
 
 namespace pando {
 
@@ -19,13 +20,7 @@ std::string build_string() {
     return s + ")";
 }
 
-const char* build_regex_engine() {
-#ifdef PANDO_USE_RE2
-    return "re2";
-#else
-    return "std";
-#endif
-}
+const char* build_regex_engine() { return regex_engine_name(); }
 
 std::string build_json_fields() {
     return "\"version\": " + json_quote(build_version()) + ", \"build\": " + json_quote(build_describe())
