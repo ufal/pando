@@ -7,7 +7,8 @@
 (as a hit total, and as `count by form` rows) from `[A] :: match.attr op value` as from the same condition written
 inside the token, `[A & attr op value]`; and for a two-token sequence that the filter reads the first token:
   * `=`, `!=`, a pattern, and a region attribute next to a token attribute;
-  * a filter that nothing satisfies gives 0.
+  * a filter that nothing satisfies gives 0;
+  * a name the corpus does not have (`match.nosuch`) is an error naming it, not 0 hits; `match.pos` suggests upos.
 Exit status 0 = all as required, 1 = a difference, 2 = a run error.
 """
 
@@ -64,6 +65,13 @@ def main():
         ok = got == want and g2 == w2
         nonzero += want != "0 matches"
         print(("ok   " if ok else "FAIL ") + filt + "  ->  " + got + ("" if ok else "  (token form: " + want + ")"))
+        fails += not ok
+    for q, want in [('[lemma="library"] :: match.nosuch="x"', "Unknown attribute 'nosuch'"),
+                    ('[lemma="library"] :: match.pos="NOUN"', "did you mean upos")]:
+        r = subprocess.run([a.pando, idx, q, "--total"], capture_output=True, text=True)
+        out = r.stdout + r.stderr
+        ok = want in out
+        print(("ok   " if ok else "FAIL ") + q + "  ->  " + out.strip().splitlines()[-1])
         fails += not ok
     if nonzero < 4:
         print("FAIL: too few cases find hits, the test proves little")

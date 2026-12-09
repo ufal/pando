@@ -1443,6 +1443,16 @@ static bool canon_region_label_filters(const Corpus& corpus, const RegionLabelSt
     return changed;
 }
 
+// "Unknown attribute 'x' (this corpus has no such token attribute)": for a plain name (no struct_ prefix, feature or
+// overlay syntax) the corpus does not have, in a token condition or in `:: match.x = …`
+static std::string unknown_token_attr_message(const Corpus& corpus, const std::string& name) {
+    // the usual other names of the part of speech (PML-TQ treebanks' `tag`, CWB's `pos`)
+    std::string hint;
+    if ((name == "tag" || name == "pos") && corpus.has_attr("upos")) hint = "; did you mean upos?";
+    else if ((name == "upos" || name == "pos") && corpus.has_attr("tag")) hint = "; did you mean tag?";
+    return "Unknown attribute '" + name + "' (this corpus has no such token attribute" + hint + ")";
+}
+
 // `a.X = b.X` with X an attribute the corpus does not have: what to write instead (the alignment attributes it has)
 static std::string unknown_alignment_attr_message(const Corpus& corpus, const std::string& attr) {
     std::vector<std::string> have;
@@ -2093,11 +2103,7 @@ void QueryExecutor::compile_conditions(const ConditionPtr& cond) const {
             if (name.find_first_of("_/#.-") == std::string::npos && !corpus_.has_attr(name)
                 && !kv_subkey(corpus_, name, kv_col, feat_name))
             {
-                // the usual other names of the part of speech (PML-TQ treebanks' `tag`, CWB's `pos`)
-                std::string hint;
-                if ((name == "tag" || name == "pos") && corpus_.has_attr("upos")) hint = "; did you mean upos?";
-                else if ((name == "upos" || name == "pos") && corpus_.has_attr("tag")) hint = "; did you mean tag?";
-                throw std::runtime_error("Unknown attribute '" + ac.attr + "' (this corpus has no such token attribute" + hint + ")");
+                throw std::runtime_error(unknown_token_attr_message(corpus_, ac.attr));
             }
             const bool plain = !kv_subkey(corpus_, name, kv_col, feat_name) && corpus_.has_attr(name)
                                && !corpus_.is_multivalue(name);
@@ -2529,6 +2535,15 @@ void QueryExecutor::validate_query_name_bindings(const TokenQuery& query,
     for (const auto& cc : query.containing_clauses)
         validate_conditions_token_labels(cc.subtree_cond, token_labels, region_labels);
 
+    // `:: match.nosuch = "x"`: a plain name that is neither a token attribute nor a feature is a mistake, not 0 hits
+    // (prefixed region attributes keep their fallbacks, as a corpus may lack the structure on purpose)
+    for (const auto& gf : query.global_region_filters) {
+        if (gf.computed() || !gf.anchor_name.empty()) continue;
+        std::string kv_col, feat_name;
+        if (gf.region_attr.find_first_of("_/#.-") == std::string::npos && !corpus_.has_attr(gf.region_attr)
+            && !kv_subkey(corpus_, gf.region_attr, kv_col, feat_name))
+            throw std::runtime_error(unknown_token_attr_message(corpus_, gf.region_attr));
+    }
     for (const auto& af : query.global_alignment_filters) {
         expect_alignment_operand_label(af.name1, ":: alignment filter", token_labels, region_labels);
         expect_alignment_operand_label(af.name2, ":: alignment filter", token_labels, region_labels);
