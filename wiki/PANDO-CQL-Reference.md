@@ -102,6 +102,7 @@ spans: `"the"` is just `[form="the"]` as in CWB (*the the* gives two hits). An e
 | `A > B` | A is the head (parent) of B |
 | `A << B` | A is a descendant of B |
 | `A >> B` | A is an ancestor of B |
+| `A !> B` | A without such a dependent B (B is not part of the hit) |
 | `A !< B` | B without such a dependent A (A is not part of the hit) |
 | `A ~ B` | A and B have the same head (two different words; a root has none) |
 
@@ -109,6 +110,13 @@ spans: `"the"` is just `[form="the"]` as in CWB (*the the* gives two hits). An e
 o:[deprel="obj"] ~ i:[deprel="iobj"]` is a verb with a subject, an object and an indirect object, one hit
 per combination of them; the last dependent can continue the chain (`… ~ i > x:[…]`). It takes no
 layer (`~:deps` is an error): it is the basic tree's same head.
+
+The token excluded by `!>` or `!<` is not in the hit, so nothing else can be attached to it:
+`[upos="VERB"] !> [deprel="obj"] > [deprel="advmod"]` is an error. Say what is meant with a restriction:
+`[upos="VERB" & not child [deprel="obj"]] > [deprel="advmod"]` (a verb without an object, with an
+adverb) or `[deprel="obj" & not parent [upos="VERB"]] > [deprel="advmod"]` (an object not under a
+verb). The same holds for the right-hand token of `!=:layer`. A chain may continue from the token that
+stays: `[upos="VERB"] > [deprel="advmod"] !> [deprel="obj"]`.
 
 Sequence and dependency relations can be mixed in one chain; each operator relates the two tokens next
 to it. Inside a token, relations are written as restrictions (PML-TQ style): `child [...]`,

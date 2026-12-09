@@ -3,6 +3,7 @@
 #include "query/condition_negate.h"
 #include "query/quoted_string_pattern.h"
 #include <cctype>
+#include "query/negated_chain.h"
 #include <stdexcept>
 #include <algorithm>
 
@@ -942,6 +943,7 @@ TokenQuery Parser::parse_token_query() {
     }
 
     // Structural clauses: within, not within, containing, not containing
+    reject_chain_through_excluded_token(tq);
     // These can be chained: "within s containing np not containing subtree [upos='VERB']"
     while (lexer_.peek().type == TokType::IDENT) {
         const std::string& kw = lexer_.peek().text;

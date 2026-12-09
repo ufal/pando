@@ -206,6 +206,16 @@ NEGATED = [  # query, kept (head side), other (dependent side), layer, label
     ('[upos="VERB"] !>:head:nsubj []', UP("VERB"), ANY, "head", "nsubj"),
 ]
 
+REFUSAL = [  # a chain through the excluded token of a negated relation is an error (issue 7): query, refused
+    ('[upos="VERB"] !> [deprel="obj"] > []', True),
+    ('[upos="VERB"] !> [deprel="obj"] []', True),
+    ('[] > [upos="VERB"] !< [lemma="sleep"]', True),
+    ('[] !> [upos="VERB"] !< []', True),
+    ('[upos="VERB"] > [] !> [deprel="obj"]', False),
+    ('[deprel="obj"] !< [upos="VERB"] > []', False),
+    ('[upos="VERB" & not child [deprel="obj"]] > []', False),
+]
+
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -237,6 +247,11 @@ def main():
         r = subprocess.run([a.pando, "--count-only", d, q], capture_output=True, text=True)
         return r.stdout.split()[-1] if r.returncode == 0 and r.stdout.split() else "ERROR " + r.stderr.strip()[:200]
 
+    for q, refused in REFUSAL:
+        got = count(q)
+        ok = ("not part of the hit" in got) if refused else not got.startswith("ERROR")
+        failures += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} {q}: {'refused' if refused else 'accepted'} expected, got {got[:60]}")
     checks = [(q, brute_count(a.conllu, c, r)) for q, c, r in CHAINS]
     checks += [(q, brute_count(a.conllu, c, r, f)) for q, c, r, f in FILTERED]
     checks += [(q, brute_negated(a.conllu, k, o, l, lab)) for q, k, o, l, lab in NEGATED]
