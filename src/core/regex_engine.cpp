@@ -40,7 +40,12 @@ Regex::~Regex() = default;
 
 bool Regex::match(std::string_view value, bool full) const {
 #ifdef PANDO_USE_RE2
-    if (re2_) return full ? RE2::FullMatch(value, *re2_) : RE2::PartialMatch(value, *re2_);
+    if (re2_) {
+        // re2::StringPiece, not std::string_view: where RE2 is built against an Abseil whose string_view is its own class
+        // (Debian's), RE2 does not take a std::string_view; StringPiece is whatever RE2's string type is
+        const re2::StringPiece text(value.data(), value.size());
+        return full ? RE2::FullMatch(text, *re2_) : RE2::PartialMatch(text, *re2_);
+    }
 #endif
     if (full) return std::regex_match(value.begin(), value.end(), *std_);
     return std::regex_search(value.begin(), value.end(), *std_);
