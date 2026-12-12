@@ -11,6 +11,8 @@ This README is intentionally minimal and documents how to build and run the curr
 
 **Documentation:** see [wiki/Home.md](wiki/Home.md) for an overview, [wiki/PANDO-CQL.md](wiki/PANDO-CQL.md) for the query language, and **[wiki/README.md](wiki/README.md)** for topic pages (same layout as flexipipe/flexiconv).
 
+<sub>For adaptations with an AI assistant, start from [AGENTS.md](AGENTS.md): it says where changes go so they survive updates.</sub>
+
 ## Status
 
 - **Scope**: Internal / experimental. APIs, on-disk formats, and CLI flags may change without notice.

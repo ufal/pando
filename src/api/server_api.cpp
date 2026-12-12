@@ -1,3 +1,5 @@
+// Part of pando core: replaced on every update. For local changes use pando-server's JSON API, the C ABI
+// (server_capi.h) or the pando_cql client from your own code (see AGENTS.md).
 #include "query/dialect/dialect.h"
 #include "query/date_notes.h"
 #include "api/server_api.h"
